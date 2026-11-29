@@ -229,6 +229,32 @@ func runHubSession(
 		"interval_s", pollInterval.Seconds(),
 	)
 
+	// issue #453: idle timeout — アイドルタイムアウト後に graceful shutdown
+	var idleTimer *time.Timer
+	var idleTimerC <-chan time.Time
+	if cfg.IdleTimeout > 0 {
+		idleTimer = time.NewTimer(cfg.IdleTimeout)
+		idleTimerC = idleTimer.C
+		defer idleTimer.Stop()
+		slog.Info("runHubSession: idle timeout enabled",
+			"timeout_s", cfg.IdleTimeout.Seconds(),
+		)
+	} else {
+		slog.Info("runHubSession: idle timeout disabled")
+	}
+	// resetIdleTimer はメッセージ処理時に idle タイマーをリセットする。
+	resetIdleTimer := func() {
+		if idleTimer != nil {
+			if !idleTimer.Stop() {
+				select {
+				case <-idleTimer.C:
+				default:
+				}
+			}
+			idleTimer.Reset(cfg.IdleTimeout)
+		}
+	}
+
 	// CommandRouter を生成 (Python の router = CommandRouter() に相当)
 	// SDK の CommandRouter を使う (issue #43)。
 	// on-demand モードでは /restart は no-op になる。
@@ -254,6 +280,8 @@ func runHubSession(
 		if err != nil {
 			slog.Warn("runHubSession: startup catchup error (continuing)", "err", err)
 		}
+		// issue #453: startup catchup でメッセージを処理した可能性があるため idle タイマーをリセット
+		resetIdleTimer()
 	}
 
 	// --- SSE push 駆動ループ (issue #218, #234) ---
@@ -300,6 +328,10 @@ func runHubSession(
 			// issue #369: 先頭 (limit に当たった便) は MarkAsRead 済みなので markedRead で渡す。
 			cursor = processMessages(ctx, cfg, client, runner, router, cursor,
 				tracker, gapTracker, journal, sleeper, deferred, markedRead, "[limit-resume]")
+			// issue #453: limit resume でメッセージを処理したため idle タイマーをリセット
+			if len(deferred) > 0 {
+				resetIdleTimer()
+			}
 			// issue #271: 処理し終えたら deferred の記録を消す。SIGTERM で中断された場合は
 			// 残りが未処理のまま流れているので、次回起動時の WARN のために残す。
 			if ctx.Err() == nil {
@@ -310,7 +342,7 @@ func runHubSession(
 			}
 			// fall through: hub の未読を取りに行く
 		} else {
-			// push / safety-net poll / SIGTERM を待つ
+			// push / safety-net poll / idle timeout / SIGTERM を待つ
 			select {
 			case <-ctx.Done():
 				// issue #178: graceful drain — compact → 未処理メッセージ確認 → 処理 → exit
@@ -326,6 +358,12 @@ func runHubSession(
 					deliverDetachNotices(ctx, cfg, client, runner, tracker, journal, sleeper)
 				}
 				continue
+			case <-idleTimerC:
+				// issue #453: idle タイムアウト — graceful shutdown (exit code 0)
+				slog.Info("[idle-timeout] no activity — shutting down gracefully",
+					"timeout_s", cfg.IdleTimeout.Seconds())
+				runGracefulDrain(client, runner, cfg, cursor, tracker, journal, selfHandle, sleeper)
+				return cursor, true, nil
 			}
 		}
 
@@ -345,6 +383,11 @@ func runHubSession(
 
 		cursor = processMessages(ctx, cfg, client, runner, router, cursor,
 			tracker, gapTracker, journal, sleeper, msgs, nil, "runHubSession")
+
+		// issue #453: メッセージ処理後に idle タイマーをリセット（メッセージがある場合のみ）
+		if len(msgs) > 0 {
+			resetIdleTimer()
+		}
 	}
 }
 

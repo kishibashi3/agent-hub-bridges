@@ -293,3 +293,76 @@ func TestTruncate_RuneBoundary(t *testing.T) {
 		}
 	}
 }
+
+// TestResolveIdleTimeout は idle timeout の解決優先順位を検証する (issue #453)。
+// IDLE_TIMEOUT_SECONDS env → 900s デフォルト
+func TestResolveIdleTimeout(t *testing.T) {
+	tests := []struct {
+		name    string
+		envVal  string
+		wantD   time.Duration
+		wantErr bool
+	}{
+		{
+			name:   "env=unset → default 900s",
+			envVal: "",
+			wantD:  900 * time.Second,
+		},
+		{
+			name:   "env=0 → disabled",
+			envVal: "0",
+			wantD:  0,
+		},
+		{
+			name:   "env=300 → 300s",
+			envVal: "300",
+			wantD:  300 * time.Second,
+		},
+		{
+			name:   "env=1800 → 1800s",
+			envVal: "1800",
+			wantD:  1800 * time.Second,
+		},
+		{
+			name:   "env=60.5 → 60.5s",
+			envVal: "60.5",
+			wantD:  time.Duration(60.5 * float64(time.Second)),
+		},
+		{
+			name:    "env=invalid → error",
+			envVal:  "notanumber",
+			wantErr: true,
+		},
+		{
+			name:    "env=-1 → error",
+			envVal:  "-1",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.envVal == "" {
+				os.Unsetenv("IDLE_TIMEOUT_SECONDS")
+			} else {
+				os.Setenv("IDLE_TIMEOUT_SECONDS", tt.envVal)
+			}
+			defer os.Unsetenv("IDLE_TIMEOUT_SECONDS")
+
+			got, err := resolveIdleTimeout()
+			if tt.wantErr {
+				if err == nil {
+					t.Errorf("resolveIdleTimeout() error = nil, wantErr %v", tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Errorf("resolveIdleTimeout() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+			if got != tt.wantD {
+				t.Errorf("resolveIdleTimeout() = %v, want %v", got, tt.wantD)
+			}
+		})
+	}
+}

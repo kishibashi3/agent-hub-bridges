@@ -53,6 +53,7 @@
 //	AGENT_HUB_THREAD_MAX_CHARS  optional    段 2 で添える本文の合計文字数の上限 (default: 8000)
 //	BRIDGE_LOG_DIR              optional    ログディレクトリ (省略 = ~/.agent-hub/logs/; --log-file が優先)
 //	BRIDGE_LOG_FILE             optional    ログファイルパス (省略 = BRIDGE_LOG_DIR/bridge-<participant>.log)
+//	IDLE_TIMEOUT_SECONDS        optional    アイドルタイムアウト秒数 (default: 900; 0 = 無効; issue #453)
 //
 // Issue: #155 (original), features: #162-#170
 package main
@@ -138,6 +139,8 @@ type config struct {
 	// ReapLeftovers は engine が終わった後に残った、その便の印を持つプロセスを止めるか (issue #377、
 	// leftover.go)。false (既定) ではログに出すだけ。--reap-leftovers / AGENT_HUB_REAP_LEFTOVERS で有効にする。
 	ReapLeftovers bool
+	// IdleTimeout はアイドルタイムアウト時間 (issue #453)。0 は無効 (タイムアウトなし)。
+	IdleTimeout time.Duration
 }
 
 func parseConfig() (*config, error) {
@@ -275,6 +278,12 @@ func parseConfig() (*config, error) {
 		return nil, err
 	}
 
+	// idle timeout: IDLE_TIMEOUT_SECONDS env > 900s (issue #453)
+	resolvedIdleTimeout, err := resolveIdleTimeout()
+	if err != nil {
+		return nil, err
+	}
+
 	// journal dir: AGENT_HUB_JOURNAL_DIR env > ~/.agent-hub/journals (HOME がなければ起動エラー)
 	resolvedJournalDir, err := journalDir()
 	if err != nil {
@@ -332,6 +341,7 @@ func parseConfig() (*config, error) {
 		ContextStage:      resolvedContextStage,
 		ThreadContext:     resolvedThreadContext,
 		ReapLeftovers:     resolvedReapLeftovers,
+		IdleTimeout:       resolvedIdleTimeout,
 	}
 	// issue #395: detach の記録は journal dir の下に participant (tenant) ごとに置く
 	cfg.DetachDir = filepath.Join(resolvedJournalDir, "detached", cfg.stateKey())
@@ -580,6 +590,7 @@ func main() {
 		"max_query_retries", cfg.MaxQueryRetries,
 		"scanner_buffer_size", cfg.ScannerBufferSize,
 		"reap_leftovers", cfg.ReapLeftovers,
+		"idle_timeout_s", cfg.IdleTimeout.Seconds(),
 		"add_dirs_count", len(cfg.AddDirs),
 		"log_file", orDefault(cfg.LogFile, "(stderr only)"),
 	)
@@ -759,4 +770,22 @@ func parseByteSize(s string) (int, error) {
 		return 0, fmt.Errorf("cannot parse number %q: %w", numStr, err)
 	}
 	return n * multiplier, nil
+}
+
+// resolveIdleTimeout は IDLE_TIMEOUT_SECONDS env を解決する (issue #453)。
+// 優先順位: IDLE_TIMEOUT_SECONDS env > 900s (default)
+// 0 はタイムアウト無効を意味する。負の値はエラー。
+func resolveIdleTimeout() (time.Duration, error) {
+	envVal := os.Getenv("IDLE_TIMEOUT_SECONDS")
+	if envVal == "" {
+		return 900 * time.Second, nil
+	}
+	var n float64
+	if _, err := fmt.Sscan(envVal, &n); err != nil {
+		return 0, fmt.Errorf("IDLE_TIMEOUT_SECONDS %q: must be a non-negative number", envVal)
+	}
+	if n < 0 {
+		return 0, fmt.Errorf("IDLE_TIMEOUT_SECONDS %q: must be non-negative", envVal)
+	}
+	return time.Duration(n * float64(time.Second)), nil
 }
