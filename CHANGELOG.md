@@ -8,6 +8,8 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+## [0.3.7] — 2026-11-29
+
 ### Added — bridge-claude2: warm idle タイムアウト（アイドル時の graceful shutdown）(issue #453)
 
 メッセージ処理がないまま一定時間経過したら自動的に graceful shutdown する機能を追加。
