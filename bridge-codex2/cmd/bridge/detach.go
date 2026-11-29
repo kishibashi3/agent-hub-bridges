@@ -474,7 +474,6 @@ func (n detachNotice) noticeMessageID() string {
 	return "detach-" + n.Record.ID
 }
 
-// body は便の本文 (処理の結果)。
 // body は便の本文 (処理の結果)。detachDir は spool の位置 (issue #437)。
 func (n detachNotice) body(now time.Time, detachDir string) string {
 	r := n.Record
