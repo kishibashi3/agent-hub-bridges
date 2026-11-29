@@ -5,8 +5,8 @@
 // bridge はマーカーを検知して翻訳し、hub へ送信する。
 //
 // 歯止め:
-//   - 最大ターン数: 50 (定数、推論不要)
-//   - 時間予算: 60 分 (定数、推論不要)
+//   - 最大ターン数: デフォルト 50 (環境変数 PERSISTENT_MAX_TURNS で変更可能)
+//   - 時間予算: デフォルト 60 分 (環境変数 PERSISTENT_TIME_BUDGET_MINUTES で変更可能)
 //   - 予算超過時: L1 エスカレーション (hub へ send_message)
 //
 // 進捗なし検出は実装しない (推論依存を排除)。
@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,12 +26,36 @@ import (
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
 )
 
-const (
+var (
 	// persistentMaxTurns は永続化タスクの最大ターン数。
+	// 環境変数 PERSISTENT_MAX_TURNS で上書き可能 (デフォルト: 50)。
 	persistentMaxTurns = 50
 	// persistentTimeBudget は永続化タスクの時間予算。
+	// 環境変数 PERSISTENT_TIME_BUDGET_MINUTES で上書き可能 (デフォルト: 60 分)。
 	persistentTimeBudget = 60 * time.Minute
 )
+
+func init() {
+	// 環境変数から persistentMaxTurns を読み取る
+	if s := os.Getenv("PERSISTENT_MAX_TURNS"); s != "" {
+		if v, err := strconv.Atoi(s); err == nil && v > 0 {
+			persistentMaxTurns = v
+			slog.Info("persistent: MaxTurns overridden by env", "value", v)
+		} else {
+			slog.Warn("persistent: invalid PERSISTENT_MAX_TURNS, using default", "value", s, "default", persistentMaxTurns)
+		}
+	}
+
+	// 環境変数から persistentTimeBudget を読み取る
+	if s := os.Getenv("PERSISTENT_TIME_BUDGET_MINUTES"); s != "" {
+		if v, err := strconv.Atoi(s); err == nil && v > 0 {
+			persistentTimeBudget = time.Duration(v) * time.Minute
+			slog.Info("persistent: TimeBudget overridden by env", "minutes", v)
+		} else {
+			slog.Warn("persistent: invalid PERSISTENT_TIME_BUDGET_MINUTES, using default", "value", s, "default_minutes", 60)
+		}
+	}
+}
 
 // enableCompletionMarker は完了マーカー機能が有効かどうかを返す。
 // SDK 側でプロトコル仕様が確定するまで、この機能は feature flag で無効化される。
