@@ -148,6 +148,10 @@ type queryUsage struct {
 	// false (ctx cancel / SubprocessTimeout / result なしの EOF 等) なら query は
 	// result の後の待ち (waitAfterResult) を通らない。
 	ResultReceived bool
+	// CompletionMarkerUUID は永続化タスクの完了マーカー UUID (issue #252)。
+	// stdout から [TASK_COMPLETE:$uuid] を検出した場合に設定される。
+	// 検出されなかった場合は空文字列。
+	CompletionMarkerUUID string
 }
 
 // repliedTo は処理中の inbound msgID を caused_by に持つ send_message が
@@ -671,6 +675,13 @@ func readUntilResult(ctx context.Context, scanner *bufio.Scanner, stdinWriter io
 		line := scanner.Text()
 		if line == "" {
 			continue
+		}
+
+		// issue #252: 永続化タスクの完了マーカーを検出
+		if completionUUID := extractCompletionUUID(line); completionUUID != "" {
+			usage.CompletionMarkerUUID = completionUUID
+			slog.Info("runner: persistent task completion marker detected",
+				"uuid", completionUUID)
 		}
 
 		var ev streamEvent

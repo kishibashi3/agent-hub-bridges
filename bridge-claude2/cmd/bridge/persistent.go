@@ -1,0 +1,219 @@
+// persistent.go — 永続化タスク (完了宣言まで起こし続ける仕組み) の実装
+//
+// issue #252: bridge が task 開始時に UUID v4 を発行し、inner claude に渡す。
+// inner claude は完了時に `[TASK_COMPLETE:$uuid]` マーカーを stdout に出力する。
+// bridge はマーカーを検知して翻訳し、hub へ送信する。
+//
+// 歯止め:
+//   - 最大ターン数: 50 (定数、推論不要)
+//   - 時間予算: 60 分 (定数、推論不要)
+//   - 予算超過時: L1 エスカレーション (hub へ send_message)
+//
+// 進捗なし検出は実装しない (推論依存を排除)。
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+)
+
+const (
+	// persistentMaxTurns は永続化タスクの最大ターン数。
+	persistentMaxTurns = 50
+	// persistentTimeBudget は永続化タスクの時間予算。
+	persistentTimeBudget = 60 * time.Minute
+)
+
+// taskCompletionMarker は inner claude が完了時に出力するマーカーの prefix。
+const taskCompletionMarker = "[TASK_COMPLETE:"
+
+// uuidV4Pattern は UUID v4 のバリデーション用正規表現。
+// 形式: xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx
+var uuidV4Pattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+// generateTaskUUID は永続化タスク用の UUID v4 を生成する。
+func generateTaskUUID() string {
+	return uuid.New().String()
+}
+
+// validateUUIDv4 は UUID v4 として正しい形式かを検証する。
+// garbage 文字列を排除するため、RFC 4122 の UUID v4 形式に厳密に合致することを要求する。
+func validateUUIDv4(s string) bool {
+	return uuidV4Pattern.MatchString(s)
+}
+
+// extractCompletionUUID は出力行からタスク完了マーカーの UUID を抽出する。
+// マーカーが見つからないか UUID が不正な場合は空文字列を返す。
+func extractCompletionUUID(output string) string {
+	// マーカーを探す: [TASK_COMPLETE:uuid]
+	idx := strings.Index(output, taskCompletionMarker)
+	if idx == -1 {
+		return ""
+	}
+	start := idx + len(taskCompletionMarker)
+	end := strings.Index(output[start:], "]")
+	if end == -1 {
+		return ""
+	}
+	candidateUUID := output[start : start+end]
+	if !validateUUIDv4(candidateUUID) {
+		slog.Warn("persistent: invalid UUID v4 in completion marker — ignoring", "candidate", candidateUUID)
+		return ""
+	}
+	return candidateUUID
+}
+
+// runPersistentTask は永続化タスクを実行する。
+// 完了マーカーが検出されるまで、または歯止め (50ターン / 60分) に当たるまで、
+// claude に prompt を繰り返し送信する。
+//
+// 歯止めに当たった場合は L1 エスカレーション (hub へ send_message) を行う。
+func runPersistentTask(
+	ctx context.Context,
+	client *agenthub.Client,
+	runner *claudeRunner,
+	msg agenthub.Message,
+	initialPrompt string,
+	cfg *config,
+	tracker *activityTracker,
+	journal *Journal,
+) error {
+	taskUUID := generateTaskUUID()
+	deadline := time.Now().Add(persistentTimeBudget)
+	marker := taskCompletionMarker + taskUUID + "]"
+
+	slog.Info("[persistent] starting task",
+		"task_uuid", taskUUID,
+		"msg_id", msg.ID,
+		"max_turns", persistentMaxTurns,
+		"time_budget_m", persistentTimeBudget.Minutes(),
+		"deadline", deadline.Format(time.RFC3339),
+	)
+
+	// 初回 prompt にタスク UUID とマーカー指示を追加
+	prompt := fmt.Sprintf("%s\n\n"+
+		"【永続化タスク (issue #252)】この作業は完了まで継続します。"+
+		"作業が終わったら、必ず以下のマーカーを出力してください:\n%s\n"+
+		"このマーカーが出力されるまで、bridge は次のターンでプロンプトを送り続けます。",
+		initialPrompt, marker)
+
+	for turn := 0; turn < persistentMaxTurns && time.Now().Before(deadline); turn++ {
+		if turn > 0 {
+			// 2回目以降は継続プロンプト
+			prompt = fmt.Sprintf(
+				"作業を続けてください。終わったら以下のマーカーを出力してください:\n%s\n"+
+					"ターン: %d / %d",
+				marker, turn+1, persistentMaxTurns)
+		}
+
+		slog.Info("[persistent] turn starting",
+			"turn", turn+1,
+			"max_turns", persistentMaxTurns,
+			"remaining_time_s", fmt.Sprintf("%.0f", time.Until(deadline).Seconds()),
+		)
+
+		// ctx がキャンセル済みなら中断
+		if ctx.Err() != nil {
+			slog.Info("[persistent] task interrupted by context cancellation",
+				"task_uuid", taskUUID, "turn", turn+1, "err", ctx.Err())
+			return ctx.Err()
+		}
+
+		// runner.query を呼び出して claude に問い合わせ
+		usage, err := runner.query(ctx, prompt, msg.Sender, tracker)
+		// issue #267: telemetry span は query 成否に関わらず emit する
+		emitSpan(msg.ID, cfg.Model, usage)
+
+		if err != nil {
+			// limit 到達等のエラーは即座に L1 エスカレーション
+			if lim := asLimitError(err); lim != nil {
+				slog.Warn("[persistent] limit reached during task — escalating to L1",
+					"task_uuid", taskUUID, "turn", turn+1, "kind", lim.Kind)
+				return escalateToL1(ctx, client, journal, msg, taskUUID, turn+1,
+					fmt.Sprintf("limit reached: %s", lim.Kind))
+			}
+
+			slog.Error("[persistent] query error", "task_uuid", taskUUID, "turn", turn+1, "err", err)
+			return escalateToL1(ctx, client, journal, msg, taskUUID, turn+1, fmt.Sprintf("error: %v", err))
+		}
+
+		// 完了マーカーを検出したか確認
+		if usage.CompletionMarkerUUID != "" {
+			if usage.CompletionMarkerUUID == taskUUID {
+				slog.Info("[persistent] task completed successfully",
+					"task_uuid", taskUUID,
+					"turn", turn+1,
+					"elapsed_s", fmt.Sprintf("%.0f", time.Since(deadline.Add(-persistentTimeBudget)).Seconds()),
+				)
+				// 完了通知を送信
+				completionMsg := fmt.Sprintf(
+					"[永続化タスク完了] タスクが正常に完了しました。\n"+
+						"- task_uuid: %s\n"+
+						"- ターン数: %d",
+					taskUUID, turn+1,
+				)
+				_ = journalledSend(ctx, client, journal, msg.Sender, completionMsg, msg.ID)
+				return nil
+			}
+			// UUID が一致しない場合は警告
+			slog.Warn("[persistent] completion marker UUID mismatch — ignoring",
+				"expected", taskUUID, "got", usage.CompletionMarkerUUID, "turn", turn+1)
+		}
+	}
+
+	// 予算超過: L1 エスカレーション
+	exhaustedReason := "unknown"
+	if time.Now().After(deadline) {
+		exhaustedReason = fmt.Sprintf("time budget exhausted (%.0f minutes)", persistentTimeBudget.Minutes())
+	} else {
+		exhaustedReason = fmt.Sprintf("max turns exhausted (%d turns)", persistentMaxTurns)
+	}
+
+	slog.Warn("[persistent] task budget exhausted — escalating to L1",
+		"task_uuid", taskUUID, "reason", exhaustedReason)
+
+	return escalateToL1(ctx, client, journal, msg, taskUUID, persistentMaxTurns, exhaustedReason)
+}
+
+// escalateToL1 は永続化タスクが予算超過した際に L1 (hub の上位層) へエスカレーションする。
+// hub へ send_message で通知を送信する。
+func escalateToL1(
+	ctx context.Context,
+	client *agenthub.Client,
+	journal *Journal,
+	msg agenthub.Message,
+	taskUUID string,
+	turns int,
+	reason string,
+) error {
+	escalationMsg := fmt.Sprintf(
+		"[L1 エスカレーション] 永続化タスクが予算超過しました。\n"+
+			"- task_uuid: %s\n"+
+			"- ターン数: %d\n"+
+			"- 理由: %s\n"+
+			"- 元メッセージ ID: %s",
+		taskUUID, turns, reason, msg.ID,
+	)
+
+	slog.Error("[persistent] L1 escalation",
+		"task_uuid", taskUUID,
+		"turns", turns,
+		"reason", reason,
+		"msg_id", msg.ID,
+	)
+
+	// journalled send で hub へ通知
+	if err := journalledSend(ctx, client, journal, msg.Sender, escalationMsg, msg.ID); err != nil {
+		slog.Error("[persistent] L1 escalation send failed", "err", err)
+		return fmt.Errorf("L1 escalation send failed: %w", err)
+	}
+
+	return fmt.Errorf("persistent task budget exhausted: %s", reason)
+}
