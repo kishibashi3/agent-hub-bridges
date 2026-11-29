@@ -109,6 +109,7 @@ func TestRunGracefulDrain_SleepingKeepsDeferredRecord(t *testing.T) {
 //   - deferred 内の slash command は router が処理し、claude には流さない (PR #269 review M3)
 //   - 処理し終えたら deferred の記録ファイルを消す
 func TestRunHubSession_LimitWake(t *testing.T) {
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "false")
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "claude-prompts.log")
 	script := writeRecordingFakeClaude(t, dir, logPath, okResultLine(), 0)

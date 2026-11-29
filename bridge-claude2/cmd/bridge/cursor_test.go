@@ -90,6 +90,7 @@ func TestCursor_LoadLegacyFile(t *testing.T) {
 // TestProcessMessages_SameMillisecondAllDispatched は、同じ ms のメッセージが全件 dispatch され、
 // 再起動 (cursor の読み直し) 後は同じメッセージを再 dispatch しないことを検証する (issue #322)。
 func TestProcessMessages_SameMillisecondAllDispatched(t *testing.T) {
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "false")
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "dispatched.log")
 	script := writeRecordingFakeClaude(t, dir, logPath, okResultLine(), 0)

@@ -35,6 +35,7 @@ func TestIsSchedulerBounce(t *testing.T) {
 
 // bounce は claude を起動せずに既読にし、それ以外の @scheduler 便は従来どおり dispatch されること。
 func TestProcessMessages_SchedulerBounceSkipped(t *testing.T) {
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "false")
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "dispatched.log")
 	script := writeRecordingFakeClaude(t, dir, logPath, okResultLine(), 0)

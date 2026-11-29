@@ -14,6 +14,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -26,35 +27,37 @@ import (
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
 )
 
-var (
-	// persistentMaxTurns は永続化タスクの最大ターン数。
-	// 環境変数 PERSISTENT_MAX_TURNS で上書き可能 (デフォルト: 50)。
-	persistentMaxTurns = 50
-	// persistentTimeBudget は永続化タスクの時間予算。
-	// 環境変数 PERSISTENT_TIME_BUDGET_MINUTES で上書き可能 (デフォルト: 60 分)。
-	persistentTimeBudget = 60 * time.Minute
+const (
+	// defaultPersistentMaxTurns は永続化タスクのデフォルト最大ターン数。
+	defaultPersistentMaxTurns = 50
+	// defaultPersistentTimeBudgetMinutes は永続化タスクのデフォルト時間予算（分）。
+	defaultPersistentTimeBudgetMinutes = 60
 )
 
-func init() {
-	// 環境変数から persistentMaxTurns を読み取る
+// errQueryFailedButAlreadyReplied は query が失敗したが inner session が既に返信済みのため
+// auto error reply を送信しないことを示すエラー (issue #264)。
+var errQueryFailedButAlreadyReplied = errors.New("query failed but inner session already replied")
+
+// getPersistentMaxTurns は環境変数 PERSISTENT_MAX_TURNS から最大ターン数を読み取る。
+// 未設定または不正な値の場合は defaultPersistentMaxTurns を返す。
+func getPersistentMaxTurns() int {
 	if s := os.Getenv("PERSISTENT_MAX_TURNS"); s != "" {
 		if v, err := strconv.Atoi(s); err == nil && v > 0 {
-			persistentMaxTurns = v
-			slog.Info("persistent: MaxTurns overridden by env", "value", v)
-		} else {
-			slog.Warn("persistent: invalid PERSISTENT_MAX_TURNS, using default", "value", s, "default", persistentMaxTurns)
+			return v
 		}
 	}
+	return defaultPersistentMaxTurns
+}
 
-	// 環境変数から persistentTimeBudget を読み取る
+// getPersistentTimeBudget は環境変数 PERSISTENT_TIME_BUDGET_MINUTES から時間予算を読み取る。
+// 未設定または不正な値の場合は defaultPersistentTimeBudgetMinutes 分を返す。
+func getPersistentTimeBudget() time.Duration {
 	if s := os.Getenv("PERSISTENT_TIME_BUDGET_MINUTES"); s != "" {
 		if v, err := strconv.Atoi(s); err == nil && v > 0 {
-			persistentTimeBudget = time.Duration(v) * time.Minute
-			slog.Info("persistent: TimeBudget overridden by env", "minutes", v)
-		} else {
-			slog.Warn("persistent: invalid PERSISTENT_TIME_BUDGET_MINUTES, using default", "value", s, "default_minutes", 60)
+			return time.Duration(v) * time.Minute
 		}
 	}
+	return defaultPersistentTimeBudgetMinutes * time.Minute
 }
 
 // enableCompletionMarker は完了マーカー機能が有効かどうかを返す。
@@ -105,6 +108,31 @@ func extractCompletionUUID(output string) string {
 	return candidateUUID
 }
 
+// cleanInitialPrompt は initialPrompt から既存の完了マーカー指示を除去する。
+// 上流のメッセージに含まれる可能性がある TASK_COMPLETION_UUID 指示を削除して、
+// UUID の混在による混乱を防ぐ (Phase 2 テスト issue: UUID mismatch 後の再出力失敗)。
+func cleanInitialPrompt(prompt string) string {
+	// 【永続化タスク (issue #252)】セクション全体を削除
+	// パターン: 【永続化タスク ... から次の【または文末まで
+	persistentTaskPattern := regexp.MustCompile(`(?s)【永続化タスク \(issue #252\)】.*?(?:【|$)`)
+	cleaned := persistentTaskPattern.ReplaceAllString(prompt, "")
+
+	// 残った TASK_COMPLETION_UUID: 行を削除
+	uuidLinePattern := regexp.MustCompile(`(?m)^.*TASK_COMPLETION_UUID:.*$\n?`)
+	cleaned = uuidLinePattern.ReplaceAllString(cleaned, "")
+
+	// 末尾の余分な改行を整理
+	cleaned = strings.TrimRight(cleaned, "\n") + "\n"
+
+	return cleaned
+}
+
+// queryRunner は claude に query を送信するインターフェース。
+// テスト時にモック可能にするために定義。
+type queryRunner interface {
+	query(ctx context.Context, prompt, sessionID string, tracker *activityTracker) (queryUsage, error)
+}
+
 // runPersistentTask は永続化タスクを実行する。
 // 完了マーカーが検出されるまで、または歯止め (50ターン / 60分) に当たるまで、
 // claude に prompt を繰り返し送信する。
@@ -113,14 +141,21 @@ func extractCompletionUUID(output string) string {
 func runPersistentTask(
 	ctx context.Context,
 	client *agenthub.Client,
-	runner *claudeRunner,
+	runner queryRunner,
 	msg agenthub.Message,
 	initialPrompt string,
 	cfg *config,
 	tracker *activityTracker,
 	journal *Journal,
 ) error {
-	deadline := time.Now().Add(persistentTimeBudget)
+	// Phase 2 テスト issue: UUID mismatch 後の再出力失敗
+	// 上流メッセージに含まれる可能性がある完了マーカー指示を削除して、UUID の混在を防ぐ
+	initialPrompt = cleanInitialPrompt(initialPrompt)
+
+	// 環境変数から設定を読み取る（テスト時に t.Setenv で変更可能にするため）
+	maxTurns := getPersistentMaxTurns()
+	timeBudget := getPersistentTimeBudget()
+	deadline := time.Now().Add(timeBudget)
 
 	// issue #252: 完了マーカー機能は SDK 仕様確定まで feature flag で無効化
 	var taskUUID, marker string
@@ -133,15 +168,15 @@ func runPersistentTask(
 		slog.Info("[persistent] starting task with completion marker",
 			"task_uuid", taskUUID,
 			"msg_id", msg.ID,
-			"max_turns", persistentMaxTurns,
-			"time_budget_m", persistentTimeBudget.Minutes(),
+			"max_turns", maxTurns,
+			"time_budget_m", timeBudget.Minutes(),
 			"deadline", deadline.Format(time.RFC3339),
 		)
 	} else {
 		slog.Info("[persistent] starting task (completion marker disabled)",
 			"msg_id", msg.ID,
-			"max_turns", persistentMaxTurns,
-			"time_budget_m", persistentTimeBudget.Minutes(),
+			"max_turns", maxTurns,
+			"time_budget_m", timeBudget.Minutes(),
 			"deadline", deadline.Format(time.RFC3339),
 		)
 	}
@@ -159,86 +194,132 @@ func runPersistentTask(
 		prompt = fmt.Sprintf("%s\n\n"+
 			"【永続化タスク (issue #252)】この作業は完了まで継続します。"+
 			"bridge は最大 %d ターン、または %d 分まで実行を継続します。",
-			initialPrompt, persistentMaxTurns, int(persistentTimeBudget.Minutes()))
+			initialPrompt, maxTurns, int(timeBudget.Minutes()))
 	}
 
-	for turn := 0; turn < persistentMaxTurns && time.Now().Before(deadline); turn++ {
+	for turn := 0; turn < maxTurns && time.Now().Before(deadline); turn++ {
 		if turn > 0 {
 			// 2回目以降は継続プロンプト
+			// issue #252 (Phase 2 テスト結果): 元のタスク内容を含めて、UUID mismatch 後の再出力を可能にする
 			if markerEnabled {
 				// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式
 				prompt = fmt.Sprintf(
-					"作業を続けてください。終わったら以下のマーカーを出力してください:\n%s\n"+
-						"ターン: %d / %d",
-					marker, turn+1, persistentMaxTurns)
+					"【継続ターン %d / %d】\n\n"+
+						"元のタスク:\n%s\n\n"+
+						"作業を続けてください。作業が終わったら、必ず以下の完了マーカーを**正確に**出力してください:\n%s\n\n"+
+						"注意: このマーカーの UUID を正確に出力することが重要です。"+
+						"前のターンで異なる UUID を出力した場合は、今回は上記の正しい UUID を出力してください。"+
+						"このマーカーが検出されるまで、タスクは継続します。",
+					turn+1, maxTurns, initialPrompt, marker)
 			} else {
 				prompt = fmt.Sprintf(
-					"作業を続けてください。ターン: %d / %d",
-					turn+1, persistentMaxTurns)
+					"【継続ターン %d / %d】\n\n"+
+						"元のタスク:\n%s\n\n"+
+						"作業を続けてください。",
+					turn+1, maxTurns, initialPrompt)
 			}
 		}
 
 		slog.Info("[persistent] turn starting",
 			"turn", turn+1,
-			"max_turns", persistentMaxTurns,
+			"max_turns", maxTurns,
 			"remaining_time_s", fmt.Sprintf("%.0f", time.Until(deadline).Seconds()),
 		)
 
-		// ctx がキャンセル済みなら中断
-		if ctx.Err() != nil {
+		// ctx がキャンセル済みなら中断 (issue #337)
+		// Done() チャネルが閉じているかをチェックする。Err() だけだと stoppedCtx (テスト用の特別な ctx) で
+		// 誤動作する。stoppedCtx は Err() が non-nil だが Done() は閉じていないため、query を呼ぶべき。
+		select {
+		case <-ctx.Done():
 			slog.Info("[persistent] task interrupted by context cancellation",
 				"task_uuid", taskUUID, "turn", turn+1, "err", ctx.Err())
 			return ctx.Err()
+		default:
 		}
 
 		// runner.query を呼び出して claude に問い合わせ
 		usage, err := runner.query(ctx, prompt, msg.Sender, tracker)
 		// issue #267: telemetry span は query 成否に関わらず emit する
 		emitSpan(msg.ID, cfg.Model, usage)
+		// issue #264: inner session が他の inbound に返信/既読化した場合、次の GetMessages で
+		// 再 dispatch されないように記録する (runner が *claudeRunner の場合のみ)
+		if cr, ok := runner.(*claudeRunner); ok {
+			recordInnerHandled(cr, msg.ID, usage.InnerHandledIDs)
+		}
 
 		if err != nil {
-			// limit 到達等のエラーは即座に L1 エスカレーション
-			if lim := asLimitError(err); lim != nil {
-				slog.Warn("[persistent] limit reached during task — escalating to L1",
-					"task_uuid", taskUUID, "turn", turn+1, "kind", lim.Kind)
-				return escalateToL1(ctx, client, journal, msg, taskUUID, turn+1,
-					fmt.Sprintf("limit reached: %s", lim.Kind))
-			}
-
+			// query エラー時は err を返して、呼び出し側で通常のエラーハンドリング (auto error reply) を行う。
+			// L1 エスカレーションは予算超過時のみ発生させる。
+			// これにより auto reply の cooldown が正常に働く (issue #267)。
 			slog.Error("[persistent] query error", "task_uuid", taskUUID, "turn", turn+1, "err", err)
-			return escalateToL1(ctx, client, journal, msg, taskUUID, turn+1, fmt.Sprintf("error: %v", err))
+			// issue #264/#266: inner session が処理中 inbound (msg.ID) への返信を既に確認済みなら
+			// auto error reply を送信しない (二重送信防止)。errQueryFailedButAlreadyReplied を返すことで
+			// handleOne 側の sendAutoErrorReply をスキップする。
+			if usage.repliedTo(msg.ID) {
+				slog.Warn("[persistent] query error but inner session already replied — "+
+					"skipping auto error reply to avoid duplicate (issue #264)",
+					"msg_id", msg.ID, "turn", turn+1)
+				return errQueryFailedButAlreadyReplied
+			}
+			// issue #337: ctx がキャンセル済みの場合は ctx.Err() を返す (interrupt notice 送信のため)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// issue #268: limit error を検出して limitReachedError を返す (休眠指示のため)
+			if lim := detectLimit(err, time.Now()); lim != nil {
+				return lim
+			}
+			return err
 		}
 
 		// 完了マーカーを検出したか確認（feature flag が有効の場合のみ）
-		if markerEnabled && usage.CompletionMarkerUUID != "" {
-			if usage.CompletionMarkerUUID == taskUUID {
-				slog.Info("[persistent] task completed successfully",
-					"task_uuid", taskUUID,
-					"turn", turn+1,
-					"elapsed_s", fmt.Sprintf("%.0f", time.Since(deadline.Add(-persistentTimeBudget)).Seconds()),
-				)
-				// 完了通知を送信
-				completionMsg := fmt.Sprintf(
-					"[永続化タスク完了] タスクが正常に完了しました。\n"+
-						"- task_uuid: %s\n"+
-						"- ターン数: %d",
-					taskUUID, turn+1,
-				)
-				_ = journalledSend(ctx, client, journal, msg.Sender, completionMsg, msg.ID)
-				return nil
+		if markerEnabled {
+			if usage.CompletionMarkerUUID != "" {
+				if usage.CompletionMarkerUUID == taskUUID {
+					slog.Info("[persistent] task completed successfully",
+						"task_uuid", taskUUID,
+						"turn", turn+1,
+						"elapsed_s", fmt.Sprintf("%.0f", time.Since(deadline.Add(-timeBudget)).Seconds()),
+					)
+					// 完了通知を送信
+					completionMsg := fmt.Sprintf(
+						"[永続化タスク完了] タスクが正常に完了しました。\n"+
+							"- task_uuid: %s\n"+
+							"- ターン数: %d",
+						taskUUID, turn+1,
+					)
+					_ = journalledSend(ctx, client, journal, msg.Sender, completionMsg, msg.ID)
+					return nil
+				}
+				// UUID が一致しない場合は警告
+				slog.Warn("[persistent] completion marker UUID mismatch — ignoring",
+					"expected", taskUUID, "got", usage.CompletionMarkerUUID, "turn", turn+1)
 			}
-			// UUID が一致しない場合は警告
-			slog.Warn("[persistent] completion marker UUID mismatch — ignoring",
-				"expected", taskUUID, "got", usage.CompletionMarkerUUID, "turn", turn+1)
+		} else {
+			// 完了マーカー機能が無効の場合は、query が成功したら終了する。
+			// ただし、issue #337: ctx がキャンセルされていて inner session が返信していない場合は
+			// interrupt notice を送信する必要があるため、ctx.Err() と usage.repliedTo() をチェックする。
+			if ctx.Err() != nil && !usage.repliedTo(msg.ID) {
+				// ctx がキャンセルされているが inner session は返信していない → interrupt notice を送信
+				// handleOne で処理するため ctx.Err() を返す
+				return ctx.Err()
+			}
+			// issue #395: result の後も claude が終わらず止めた場合、依頼主に知らせる
+			if usage.TerminatedAfterResult {
+				sendTerminatedNotice(ctx, client, journal, msg)
+			}
+			// 通常の成功終了
+			slog.Info("→ message processed", "msg_id", msg.ID, "from", msg.Sender)
+			return nil
 		}
 	}
 
 	// 予算超過: L1 エスカレーション
 	exhaustedReason := "unknown"
 	if time.Now().After(deadline) {
-		exhaustedReason = fmt.Sprintf("time budget exhausted (%.0f minutes)", persistentTimeBudget.Minutes())
+		exhaustedReason = fmt.Sprintf("time budget exhausted (%.0f minutes)", timeBudget.Minutes())
 	} else {
-		exhaustedReason = fmt.Sprintf("max turns exhausted (%d turns)", persistentMaxTurns)
+		exhaustedReason = fmt.Sprintf("max turns exhausted (%d turns)", maxTurns)
 	}
 
 	logFields := []interface{}{"reason", exhaustedReason}
@@ -247,7 +328,7 @@ func runPersistentTask(
 	}
 	slog.Warn("[persistent] task budget exhausted — escalating to L1", logFields...)
 
-	return escalateToL1(ctx, client, journal, msg, taskUUID, persistentMaxTurns, exhaustedReason)
+	return escalateToL1(ctx, client, journal, msg, taskUUID, maxTurns, exhaustedReason)
 }
 
 // escalateToL1 は永続化タスクが予算超過した際に L1 (hub の上位層) へエスカレーションする。

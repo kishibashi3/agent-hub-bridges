@@ -181,6 +181,8 @@ func inbound(body string) agenthub.Message {
 
 // TestHandleOne_LimitError_NoAutoReply: limit 系エラーは auto 返信せず limitReachedError を返す。
 func TestHandleOne_LimitError_NoAutoReply(t *testing.T) {
+	t.Setenv("PERSISTENT_MAX_TURNS", "1")
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "false")
 	script := writeFakeClaude(t, t.TempDir(), limitResultLine(), 1)
 	client, cfg, runner, hub, journal := newTestEnv(t, script)
 
@@ -244,6 +246,8 @@ func TestHandleOne_GenericError_StillReplies(t *testing.T) {
 // TestProcessMessages_LimitEntersSleep: limit 到達で休眠に入り、display_name が更新され、
 // 残りのメッセージが deferred になり、cursor が進まないことを検証する。
 func TestProcessMessages_LimitEntersSleep(t *testing.T) {
+	t.Setenv("PERSISTENT_MAX_TURNS", "1")
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "false")
 	script := writeFakeClaude(t, t.TempDir(), limitResultLine(), 1)
 	client, cfg, runner, hub, journal := newTestEnv(t, script)
 	sleeper := &limitSleeper{}
