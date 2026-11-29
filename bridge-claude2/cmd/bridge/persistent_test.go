@@ -1,0 +1,152 @@
+package main
+
+import (
+	"testing"
+)
+
+func TestGenerateTaskUUID(t *testing.T) {
+	uuid1 := generateTaskUUID()
+	uuid2 := generateTaskUUID()
+
+	if uuid1 == "" {
+		t.Fatal("generateTaskUUID returned empty string")
+	}
+	if uuid2 == "" {
+		t.Fatal("generateTaskUUID returned empty string")
+	}
+	if uuid1 == uuid2 {
+		t.Fatal("generateTaskUUID returned same UUID twice")
+	}
+	if !validateUUIDv4(uuid1) {
+		t.Fatalf("generateTaskUUID returned invalid UUID v4: %s", uuid1)
+	}
+	if !validateUUIDv4(uuid2) {
+		t.Fatalf("generateTaskUUID returned invalid UUID v4: %s", uuid2)
+	}
+}
+
+func TestValidateUUIDv4(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  bool
+	}{
+		{
+			name:  "valid UUID v4",
+			input: "550e8400-e29b-41d4-a716-446655440000",
+			want:  true,
+		},
+		{
+			name:  "valid UUID v4 with different variant",
+			input: "123e4567-e89b-42d3-a456-426614174000",
+			want:  true,
+		},
+		{
+			name:  "invalid - UUID v1",
+			input: "550e8400-e29b-11d4-a716-446655440000",
+			want:  false,
+		},
+		{
+			name:  "invalid - wrong version digit",
+			input: "550e8400-e29b-31d4-a716-446655440000",
+			want:  false,
+		},
+		{
+			name:  "invalid - wrong variant digit",
+			input: "550e8400-e29b-41d4-1716-446655440000",
+			want:  false,
+		},
+		{
+			name:  "invalid - garbage",
+			input: "garbage",
+			want:  false,
+		},
+		{
+			name:  "invalid - empty",
+			input: "",
+			want:  false,
+		},
+		{
+			name:  "invalid - no hyphens",
+			input: "550e8400e29b41d4a716446655440000",
+			want:  false,
+		},
+		{
+			name:  "invalid - uppercase",
+			input: "550E8400-E29B-41D4-A716-446655440000",
+			want:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := validateUUIDv4(tt.input)
+			if got != tt.want {
+				t.Errorf("validateUUIDv4(%q) = %v, want %v", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExtractCompletionUUID(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		want   string
+	}{
+		{
+			name:   "valid marker",
+			output: "[TASK_COMPLETE:550e8400-e29b-41d4-a716-446655440000]",
+			want:   "550e8400-e29b-41d4-a716-446655440000",
+		},
+		{
+			name:   "valid marker with text before",
+			output: "Some text before [TASK_COMPLETE:550e8400-e29b-41d4-a716-446655440000] and after",
+			want:   "550e8400-e29b-41d4-a716-446655440000",
+		},
+		{
+			name:   "valid marker in JSON",
+			output: `{"type":"assistant","message":{"content":"[TASK_COMPLETE:550e8400-e29b-41d4-a716-446655440000]"}}`,
+			want:   "550e8400-e29b-41d4-a716-446655440000",
+		},
+		{
+			name:   "invalid - no closing bracket",
+			output: "[TASK_COMPLETE:550e8400-e29b-41d4-a716-446655440000",
+			want:   "",
+		},
+		{
+			name:   "invalid - garbage UUID",
+			output: "[TASK_COMPLETE:garbage]",
+			want:   "",
+		},
+		{
+			name:   "invalid - empty UUID",
+			output: "[TASK_COMPLETE:]",
+			want:   "",
+		},
+		{
+			name:   "invalid - no marker",
+			output: "Some text without marker",
+			want:   "",
+		},
+		{
+			name:   "invalid - wrong version",
+			output: "[TASK_COMPLETE:550e8400-e29b-31d4-a716-446655440000]",
+			want:   "",
+		},
+		{
+			name:   "invalid - wrong variant",
+			output: "[TASK_COMPLETE:550e8400-e29b-41d4-1716-446655440000]",
+			want:   "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := extractCompletionUUID(tt.output)
+			if got != tt.want {
+				t.Errorf("extractCompletionUUID(%q) = %q, want %q", tt.output, got, tt.want)
+			}
+		})
+	}
+}
