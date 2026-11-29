@@ -297,7 +297,7 @@ func TestPendingDetachNotices_LostSupervisor(t *testing.T) {
 	if strings.Join(got, ",") != "a-dead,b-nopid-old,e-reused" {
 		t.Errorf("lost = %v", got)
 	}
-	if body := ns[0].body(now); !strings.Contains(body, "result: LOST") {
+	if body := ns[0].body(now, dir); !strings.Contains(body, "result: LOST") {
 		t.Errorf("body:\n%s", body)
 	}
 }
@@ -418,7 +418,7 @@ func TestDetachNotice_LostSupervisor_SaysJobMayStillRun(t *testing.T) {
 	if n.Lost == "" {
 		t.Fatal("want lost notice")
 	}
-	if body := n.body(time.Now()); !strings.Contains(body, "result: LOST") || !strings.Contains(body, "まだ残っている") {
+	if body := n.body(time.Now(), dir); !strings.Contains(body, "result: LOST") || !strings.Contains(body, "まだ残っている") {
 		t.Errorf("body should say the job may still be running:\n%s", body)
 	}
 }

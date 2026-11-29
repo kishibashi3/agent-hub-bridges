@@ -32,6 +32,11 @@ const interruptNoticeTimeout = 3 * time.Second
 const interruptNoticeBody = autoNoticePrefix + " bridge の停止 (再起動) で、この依頼の作業を途中で中断しました。" +
 	"結果は返りません。必要なら依頼を送り直してください。"
 
+// detachInterruptNoticeBody は detach 便のターンの中断通知の本文 (issue #437)。
+// 通常の依頼と異なり、便は次の起動で出し直される。
+const detachInterruptNoticeBody = autoNoticePrefix + " bridge の停止 (再起動) で、便のターンを途中で中断しました。" +
+	"次の起動で出し直します。送り直さないでください。"
+
 // sendInterruptNotice は停止で中断した msg の送り主へ中断通知を 1 通送る。
 func sendInterruptNotice(ctx context.Context, client *agenthub.Client, journal *Journal, msg agenthub.Message) {
 	if isAutoErrorEcho(msg.Body) {
@@ -47,6 +52,24 @@ func sendInterruptNotice(ctx context.Context, client *agenthub.Client, journal *
 		return
 	}
 	slog.Info("sendInterruptNotice: sent interrupt notice (issue #337)", "msg_id", msg.ID, "from", msg.Sender)
+}
+
+// sendDetachInterruptNotice は停止で中断した detach 便の送り主へ中断通知を 1 通送る (issue #437)。
+// 通常の依頼と異なり、便は次の起動で出し直される。
+func sendDetachInterruptNotice(ctx context.Context, client *agenthub.Client, journal *Journal, msg agenthub.Message) {
+	if isAutoErrorEcho(msg.Body) {
+		slog.Warn("sendDetachInterruptNotice: inbound is an auto reply — not sending interrupt notice (issue #437)",
+			"msg_id", msg.ID, "from", msg.Sender)
+		return
+	}
+	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interruptNoticeTimeout)
+	defer cancel()
+	if err := journalledSend(sendCtx, client, journal, msg.Sender, detachInterruptNoticeBody, msg.ID); err != nil {
+		slog.Warn("sendDetachInterruptNotice: send failed — kept in journal for replay on next startup (issue #437)",
+			"msg_id", msg.ID, "from", msg.Sender, "err", err)
+		return
+	}
+	slog.Info("sendDetachInterruptNotice: sent detach interrupt notice (issue #437)", "msg_id", msg.ID, "from", msg.Sender)
 }
 
 // logShutdownInFlight は停止が掛かった時点で処理中だった便の扱いを 1 行で残す (issue #342)。
