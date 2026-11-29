@@ -554,6 +554,11 @@ func handleOne(
 		threadCtx = fetchThreadContext(ctx, client, msg, cfg.ThreadContext).Text
 	}
 	prompt := formatPrompt("@"+cfg.Participant, msg, cfg.GitHubFooter, threadCtx, time.Now())
+
+	// issue #252 (#446): 完了マーカー機能が有効なら永続化タスクモードで実行
+	if enableCompletionMarker() {
+		return runPersistentTask(ctx, client, runner, msg, prompt, cfg, tracker, journal)
+	}
 	return runPrompt(ctx, client, runner, msg, prompt, cfg, tracker, journal)
 }
 
