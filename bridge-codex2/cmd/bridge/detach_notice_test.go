@@ -389,6 +389,18 @@ func TestSupervisorLost_StartZeroRealSupervisorRunning(t *testing.T) {
 	gate := filepath.Join(t.TempDir(), "gate")
 	rec := startDetach(t, dir, "--", "while [ ! -e '"+gate+"' ]; do sleep 0.05; done")
 
+	// 見届け役が確実に起動していることを待つ
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(rec.SupervisorPID, 0); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := syscall.Kill(rec.SupervisorPID, 0); err != nil {
+		t.Fatalf("supervisor did not start: %v", err)
+	}
+
 	rec.SupervisorStart = 0
 	if lost := supervisorLost(rec, time.Now()); lost != "" {
 		t.Errorf("real supervisor running: want running, got %q", lost)
