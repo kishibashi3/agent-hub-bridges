@@ -72,9 +72,9 @@ func TestValidateUUIDv4(t *testing.T) {
 			want:  false,
 		},
 		{
-			name:  "invalid - uppercase",
+			name:  "valid - uppercase (SDK 仕様: case-insensitive)",
 			input: "550E8400-E29B-41D4-A716-446655440000",
-			want:  false,
+			want:  true,
 		},
 	}
 
@@ -95,33 +95,43 @@ func TestExtractCompletionUUID(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "valid marker",
-			output: "[TASK_COMPLETE:550e8400-e29b-41d4-a716-446655440000]",
+			name:   "valid marker (SDK 仕様: TASK_COMPLETION_UUID:)",
+			output: "TASK_COMPLETION_UUID: 550e8400-e29b-41d4-a716-446655440000",
 			want:   "550e8400-e29b-41d4-a716-446655440000",
 		},
 		{
-			name:   "valid marker with text before",
-			output: "Some text before [TASK_COMPLETE:550e8400-e29b-41d4-a716-446655440000] and after",
+			name:   "valid marker with text before and after",
+			output: "Some text before TASK_COMPLETION_UUID: 550e8400-e29b-41d4-a716-446655440000 and after",
 			want:   "550e8400-e29b-41d4-a716-446655440000",
 		},
 		{
 			name:   "valid marker in JSON",
-			output: `{"type":"assistant","message":{"content":"[TASK_COMPLETE:550e8400-e29b-41d4-a716-446655440000]"}}`,
+			output: `{"type":"assistant","message":{"content":"TASK_COMPLETION_UUID: 550e8400-e29b-41d4-a716-446655440000"}}`,
 			want:   "550e8400-e29b-41d4-a716-446655440000",
 		},
 		{
-			name:   "invalid - no closing bracket",
-			output: "[TASK_COMPLETE:550e8400-e29b-41d4-a716-446655440000",
-			want:   "",
+			name:   "valid marker with extra whitespace",
+			output: "TASK_COMPLETION_UUID:   550e8400-e29b-41d4-a716-446655440000",
+			want:   "550e8400-e29b-41d4-a716-446655440000",
+		},
+		{
+			name:   "valid marker - case insensitive (uppercase)",
+			output: "TASK_COMPLETION_UUID: 550E8400-E29B-41D4-A716-446655440000",
+			want:   "550e8400-e29b-41d4-a716-446655440000",
+		},
+		{
+			name:   "valid marker - case insensitive (mixed case marker)",
+			output: "task_completion_uuid: 550e8400-e29b-41d4-a716-446655440000",
+			want:   "550e8400-e29b-41d4-a716-446655440000",
 		},
 		{
 			name:   "invalid - garbage UUID",
-			output: "[TASK_COMPLETE:garbage]",
+			output: "TASK_COMPLETION_UUID: garbage",
 			want:   "",
 		},
 		{
-			name:   "invalid - empty UUID",
-			output: "[TASK_COMPLETE:]",
+			name:   "invalid - no UUID",
+			output: "TASK_COMPLETION_UUID:",
 			want:   "",
 		},
 		{
@@ -131,12 +141,12 @@ func TestExtractCompletionUUID(t *testing.T) {
 		},
 		{
 			name:   "invalid - wrong version",
-			output: "[TASK_COMPLETE:550e8400-e29b-31d4-a716-446655440000]",
+			output: "TASK_COMPLETION_UUID: 550e8400-e29b-31d4-a716-446655440000",
 			want:   "",
 		},
 		{
 			name:   "invalid - wrong variant",
-			output: "[TASK_COMPLETE:550e8400-e29b-41d4-1716-446655440000]",
+			output: "TASK_COMPLETION_UUID: 550e8400-e29b-41d4-1716-446655440000",
 			want:   "",
 		},
 	}

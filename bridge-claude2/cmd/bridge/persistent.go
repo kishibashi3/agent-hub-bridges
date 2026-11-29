@@ -32,11 +32,17 @@ const (
 )
 
 // taskCompletionMarker は inner claude が完了時に出力するマーカーの prefix。
-const taskCompletionMarker = "[TASK_COMPLETE:"
+// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>"
+const taskCompletionMarker = "TASK_COMPLETION_UUID:"
 
 // uuidV4Pattern は UUID v4 のバリデーション用正規表現。
 // 形式: xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx
-var uuidV4Pattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+// SDK 仕様に合わせて大文字小文字を区別しない ((?i) フラグ)。
+var uuidV4Pattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+// completionMarkerPattern は出力内の完了マーカー "TASK_COMPLETION_UUID:" に続く UUID を抽出する正規表現。
+// SDK 仕様に合わせてマーカーの後に空白を許容し、UUID を抽出する。
+var completionMarkerPattern = regexp.MustCompile(`(?i)TASK_COMPLETION_UUID:\s*([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})`)
 
 // generateTaskUUID は永続化タスク用の UUID v4 を生成する。
 func generateTaskUUID() string {
@@ -51,18 +57,14 @@ func validateUUIDv4(s string) bool {
 
 // extractCompletionUUID は出力行からタスク完了マーカーの UUID を抽出する。
 // マーカーが見つからないか UUID が不正な場合は空文字列を返す。
+// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式。
 func extractCompletionUUID(output string) string {
-	// マーカーを探す: [TASK_COMPLETE:uuid]
-	idx := strings.Index(output, taskCompletionMarker)
-	if idx == -1 {
+	matches := completionMarkerPattern.FindStringSubmatch(output)
+	if len(matches) < 2 {
 		return ""
 	}
-	start := idx + len(taskCompletionMarker)
-	end := strings.Index(output[start:], "]")
-	if end == -1 {
-		return ""
-	}
-	candidateUUID := output[start : start+end]
+
+	candidateUUID := strings.ToLower(matches[1])
 	if !validateUUIDv4(candidateUUID) {
 		slog.Warn("persistent: invalid UUID v4 in completion marker — ignoring", "candidate", candidateUUID)
 		return ""
@@ -87,7 +89,7 @@ func runPersistentTask(
 ) error {
 	taskUUID := generateTaskUUID()
 	deadline := time.Now().Add(persistentTimeBudget)
-	marker := taskCompletionMarker + taskUUID + "]"
+	marker := taskCompletionMarker + " " + taskUUID
 
 	slog.Info("[persistent] starting task",
 		"task_uuid", taskUUID,
@@ -98,6 +100,7 @@ func runPersistentTask(
 	)
 
 	// 初回 prompt にタスク UUID とマーカー指示を追加
+	// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式
 	prompt := fmt.Sprintf("%s\n\n"+
 		"【永続化タスク (issue #252)】この作業は完了まで継続します。"+
 		"作業が終わったら、必ず以下のマーカーを出力してください:\n%s\n"+
@@ -107,6 +110,7 @@ func runPersistentTask(
 	for turn := 0; turn < persistentMaxTurns && time.Now().Before(deadline); turn++ {
 		if turn > 0 {
 			// 2回目以降は継続プロンプト
+			// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式
 			prompt = fmt.Sprintf(
 				"作業を続けてください。終わったら以下のマーカーを出力してください:\n%s\n"+
 					"ターン: %d / %d",
