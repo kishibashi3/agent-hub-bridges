@@ -8,6 +8,18 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Added — bridge-claude2: detach ファイルの自動削除機能 (issue #424)
+
+便を出し終わった (`.notified` がある) detach ファイルを指定日数経過後に自動削除する。
+未配送のファイル (`.notified` なし) は削除されず、次回 bridge 起動時に配送される。
+
+- 環境変数 `AGENT_HUB_DETACH_RETENTION_DAYS` で保持期間を設定可能 (デフォルト 7 日)
+- `cleanupOldDetachFiles` 関数を `deliverDetachNotices` から定期的に呼び出し
+- `.notified` フラグがついてから指定日数経過したファイル (`.json`, `.log`, `.done.json`, `.notified`) を削除
+- `.done.json` が無い (LOST) 場合は開始時刻から判定
+- `retentionDays <= 0` のときは削除を無効化
+- テスト追加: `TestCleanupOldDetachFiles_*` (3 ケース)
+
 ### Fixed — bridge-codex2: detach spool・journal・codex-home を tenant で分離 (issue #436)
 
 bridge-codex2 の記録ファイル・ディレクトリ（journal / detach spool / codex-home）が
