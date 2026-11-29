@@ -62,6 +62,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
 )
@@ -634,6 +635,10 @@ func sleepWithContext(ctx context.Context, d time.Duration) {
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	// UTF-8 文字境界まで戻す (issue #433)
+	for n > 0 && n < len(s) && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n] + "..."
 }

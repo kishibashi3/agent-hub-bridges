@@ -19,11 +19,25 @@ const oversizeHeadBytes = 200
 // defaultScannerBufferSize は AGENT_HUB_SCANNER_BUFFER_SIZE 未設定時の 1 行上限 (issue #231)。
 const defaultScannerBufferSize = 4 * 1024 * 1024
 
+// streamScanner は newStreamScanner が返す Scanner + 読み捨てカウンター (issue #433)。
+type streamScanner struct {
+	*bufio.Scanner
+	skippedLines *int
+}
+
+// SkippedLines は読み捨てた行数を返す (issue #433)。
+func (s *streamScanner) SkippedLines() int {
+	if s.skippedLines == nil {
+		return 0
+	}
+	return *s.skippedLines
+}
+
 // newStreamScanner は maxLine bytes を 1 行の上限とする Scanner を返す。
 // 上限を超えた行は ErrTooLong にせず読み捨てる (oversizeSkippingSplit 参照)。
 // maxLine <= 0 (config 未設定のテスト等) の場合は defaultScannerBufferSize を使い、
 // 設定が効いていないことに気付けるよう Warn ログを出す (issue #310)。
-func newStreamScanner(r io.Reader, maxLine int) *bufio.Scanner {
+func newStreamScanner(r io.Reader, maxLine int) *streamScanner {
 	if maxLine <= 0 {
 		slog.Warn("runner: scanner buffer size is not positive, using default (issue #310)",
 			"scanner_buffer_size", maxLine, "default", defaultScannerBufferSize)
@@ -31,15 +45,17 @@ func newStreamScanner(r io.Reader, maxLine int) *bufio.Scanner {
 	}
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, maxLine), maxLine)
-	scanner.Split(oversizeSkippingSplit(maxLine))
-	return scanner
+	skippedLines := 0
+	scanner.Split(oversizeSkippingSplit(maxLine, &skippedLines))
+	return &streamScanner{Scanner: scanner, skippedLines: &skippedLines}
 }
 
 // oversizeSkippingSplit は bufio.ScanLines と同じく行単位で区切る SplitFunc。
 // 改行が来ないままバッファ (maxLine) が一杯になったら、その行の残りを改行まで読み捨て、
 // 行サイズとイベント種別を Warn ログに出す。読み捨てた行の代わりには何も返さない
 // (codex は result を待たずに自分で終了するため、bridge-claude2 のような代替イベントは不要)。
-func oversizeSkippingSplit(maxLine int) bufio.SplitFunc {
+// skippedLinesCounter は読み捨てた行数を数える (issue #433)。
+func oversizeSkippingSplit(maxLine int, skippedLinesCounter *int) bufio.SplitFunc {
 	skipping := false
 	skipped := 0
 	var head []byte
@@ -52,6 +68,9 @@ func oversizeSkippingSplit(maxLine int) bufio.SplitFunc {
 
 	finish := func() {
 		skipping = false
+		if skippedLinesCounter != nil {
+			*skippedLinesCounter++
+		}
 		slog.Warn("runner: codex JSONL line exceeds scanner buffer, skipped (issue #302)",
 			"event_type", sniffer.fields["type"],
 			"line_bytes", skipped,

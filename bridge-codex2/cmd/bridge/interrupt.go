@@ -100,34 +100,45 @@ const (
 )
 
 // unfinishedNoticeBody は、終わっていないコマンドを残してターンが終わったときの通知の本文 (issue #397)。
-func unfinishedNoticeBody(cmds []string) string {
+// skippedLines > 0 の場合、完了を見落とした可能性があるため、文言を弱める (issue #433)。
+func unfinishedNoticeBody(cmds []string, skippedLines int) string {
 	var b strings.Builder
-	b.WriteString(autoNoticePrefix + " codex が終わっていないコマンドを残してターンを終えたため、" +
-		"そのコマンドは codex の終了と一緒に止まりました。結果は返りません。" +
-		"返信で「流した」「後で送る」とあった作業は進んでいません。必要なら依頼を送り直してください。\n止まったコマンド:")
+	if skippedLines > 0 {
+		// 読み捨てがあった場合は断定しない文言 (issue #433)
+		b.WriteString(autoNoticePrefix + " codex が終わっていないコマンドを残してターンを終えたようです。" +
+			"出力が上限を超えたため、一部を読み捨てました。止まったかどうか確認できなかった可能性があります。" +
+			"依頼を送り直す前に、そのコマンドの結果が残っていないか確かめてください。\n確認が必要なコマンド:")
+	} else {
+		// 読み捨てがない場合は従来通りの断定文言
+		b.WriteString(autoNoticePrefix + " codex が終わっていないコマンドを残してターンを終えたため、" +
+			"そのコマンドは codex の終了と一緒に止まりました。結果は返りません。" +
+			"返信で「流した」「後で送る」とあった作業は進んでいません。必要なら依頼を送り直してください。\n止まったコマンド:")
+	}
 	for i, c := range cmds {
 		if i == unfinishedNoticeMaxCommands {
 			fmt.Fprintf(&b, "\n- ほか %d 件", len(cmds)-i)
 			break
 		}
+		// issue #433 Suggestion 3: 改行を空白に置き換えて、`- ...` の行を偽装できないようにする
+		c = strings.ReplaceAll(strings.ReplaceAll(c, "\n", " "), "\r", " ")
 		b.WriteString("\n- " + truncate(c, unfinishedNoticeMaxCommandLen))
 	}
 	return b.String()
 }
 
 // sendUnfinishedNotice は、終わっていないコマンドを残してターンが終わった依頼の送り主へ
-// 通知を 1 通送る (issue #397)。
-func sendUnfinishedNotice(ctx context.Context, client *agenthub.Client, journal *Journal, msg agenthub.Message, cmds []string) {
+// 通知を 1 通送る (issue #397)。skippedLines は読み捨てた行数 (issue #433)。
+func sendUnfinishedNotice(ctx context.Context, client *agenthub.Client, journal *Journal, msg agenthub.Message, cmds []string, skippedLines int) {
 	if isAutoErrorEcho(msg.Body) {
 		return
 	}
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interruptNoticeTimeout)
 	defer cancel()
-	if err := journalledSend(sendCtx, client, journal, msg.Sender, unfinishedNoticeBody(cmds), msg.ID); err != nil {
+	if err := journalledSend(sendCtx, client, journal, msg.Sender, unfinishedNoticeBody(cmds, skippedLines), msg.ID); err != nil {
 		slog.Warn("sendUnfinishedNotice: send failed — kept in journal for replay on next startup (issue #397)",
 			"msg_id", msg.ID, "from", msg.Sender, "err", err)
 		return
 	}
 	slog.Info("sendUnfinishedNotice: sent unfinished-command notice (issue #397)",
-		"msg_id", msg.ID, "from", msg.Sender, "commands", len(cmds))
+		"msg_id", msg.ID, "from", msg.Sender, "commands", len(cmds), "skipped_lines", skippedLines)
 }

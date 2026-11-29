@@ -39,6 +39,9 @@ type queryUsage struct {
 	// UnfinishedCommands は、終わらないままターンが終わり、codex の終了と一緒に止まったコマンド
 	// (issue #397)。依頼主に止まったことを知らせるのに使う。
 	UnfinishedCommands []string
+	// SkippedLines は上限超えで読み捨てた JSONL 行の数 (issue #433)。
+	// 完了を見落とした可能性があるため、通知の文言を弱めるのに使う。
+	SkippedLines int
 }
 
 // repliedTo は caused_by=msgID の send_message が成功していたかを返す。

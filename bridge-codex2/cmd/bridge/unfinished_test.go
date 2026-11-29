@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // issue #397: codex CLI 0.163.0 の実出力と同じ形の command_execution 行。
@@ -42,7 +43,7 @@ func TestUnfinishedCommands(t *testing.T) {
 }
 
 func TestUnfinishedNoticeBody(t *testing.T) {
-	body := unfinishedNoticeBody([]string{"c1", "c2", "c3", "c4", "c5"})
+	body := unfinishedNoticeBody([]string{"c1", "c2", "c3", "c4", "c5"}, 0)
 	if !strings.HasPrefix(body, autoNoticePrefix) {
 		t.Errorf("body = %q, want auto notice prefix", body)
 	}
@@ -53,6 +54,43 @@ func TestUnfinishedNoticeBody(t *testing.T) {
 	}
 	if strings.Contains(body, "- c4") {
 		t.Errorf("body = %q, want at most %d commands", body, unfinishedNoticeMaxCommands)
+	}
+}
+
+// issue #433 (1): 読み捨てがあった場合、断定しない文言になる。
+func TestUnfinishedNoticeBody_WithSkippedLines(t *testing.T) {
+	body := unfinishedNoticeBody([]string{"cmd1"}, 1)
+	if !strings.Contains(body, "確認できなかった") || !strings.Contains(body, "確かめてください") {
+		t.Errorf("body = %q, want weaker wording when skippedLines > 0", body)
+	}
+	if strings.Contains(body, "止まりました") || strings.Contains(body, "返りません") {
+		t.Errorf("body = %q, want not to assert completion when skippedLines > 0", body)
+	}
+}
+
+// issue #433 (2): truncate は UTF-8 文字境界で切る。
+func TestTruncate_UTF8Boundary(t *testing.T) {
+	// 日本語を含む 200 バイト超のコマンド
+	cmd := "python3 -c 'print(\"こんにちは世界\")' && " + strings.Repeat("x", 200)
+	truncated := truncate(cmd, 100)
+	if !utf8.ValidString(truncated) {
+		t.Errorf("truncate(%q, 100) = %q is not valid UTF-8", cmd, truncated)
+	}
+	// "..." を除いた本体が 100 バイト以下であること
+	if len(strings.TrimSuffix(truncated, "...")) > 100 {
+		t.Errorf("truncate(%q, 100) = %q, len (without ...) = %d, want <= 100",
+			cmd, truncated, len(strings.TrimSuffix(truncated, "...")))
+	}
+}
+
+// issue #433 Suggestion 3: 改行を含むコマンドは空白に置き換えられる。
+func TestUnfinishedNoticeBody_NewlineReplacement(t *testing.T) {
+	body := unfinishedNoticeBody([]string{"cmd1\ncmd2", "cmd3\rcmd4"}, 0)
+	if strings.Contains(body, "\ncmd2") || strings.Contains(body, "\rcmd4") {
+		t.Errorf("body = %q, want newlines replaced with spaces", body)
+	}
+	if !strings.Contains(body, "cmd1 cmd2") || !strings.Contains(body, "cmd3 cmd4") {
+		t.Errorf("body = %q, want newlines replaced with spaces", body)
 	}
 }
 

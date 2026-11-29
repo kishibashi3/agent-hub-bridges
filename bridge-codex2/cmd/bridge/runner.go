@@ -358,6 +358,8 @@ func (r *codexRunner) readOutput(ctx context.Context, stdout io.Reader, tracker 
 	}
 	// issue #397: 出力を最後まで読んだ時点で終わっていないコマンドは、codex の終了と一緒に止まる
 	usage.UnfinishedCommands = cmds.remaining()
+	// issue #433: 読み捨てた行数を記録 (完了を見落とした可能性があるため、通知の文言を弱める)
+	usage.SkippedLines = scanner.SkippedLines()
 	return usage
 }
 
