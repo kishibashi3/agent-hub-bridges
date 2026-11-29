@@ -8,6 +8,22 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+## [0.3.6] — 2026-11-29
+
+### Changed — agent-hub-sdk を最新版に更新 (issue #340)
+
+bridge-claude2 / bridge-codex2 / bridge-tmux の agent-hub-sdk/go を
+v0.0.0-20261129025621-9a057306d53b (2026-11-29) に更新。GetThread メソッドが
+実装され、threadctx.go (段 2) で使用可能になった。
+
+- bridge-claude2/go.mod: SDK pin を 2026-10-18 → 2026-11-29 に更新
+- bridge-codex2/go.mod: 同上
+- bridge-tmux/go.mod: 同上
+- go mod tidy 実行済み、ビルド確認済み
+
+依存: kishibashi3/agent-hub-sdk commit 9a057306d53b
+関連: #340 (段 2 実装)、#338 (epic)
+
 ### Changed — Python bridge 6 種の auto 返信 prefix を `(auto) <bridge-type> error:` にそろえる (issue #275 ②)
 
 claude / gemini / codex / client_codex / a2a は `(自動応答) …`、claude_p は `(auto) …` と、
