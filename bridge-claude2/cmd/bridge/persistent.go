@@ -207,39 +207,41 @@ func runPersistentTask(
 		emitSpan(msg.ID, cfg.Model, usage)
 
 		if err != nil {
-			// limit 到達等のエラーは即座に L1 エスカレーション
-			if lim := asLimitError(err); lim != nil {
-				slog.Warn("[persistent] limit reached during task — escalating to L1",
-					"task_uuid", taskUUID, "turn", turn+1, "kind", lim.Kind)
-				return escalateToL1(ctx, client, journal, msg, taskUUID, turn+1,
-					fmt.Sprintf("limit reached: %s", lim.Kind))
-			}
-
+			// query エラー時は err を返して、呼び出し側で通常のエラーハンドリング (auto error reply) を行う。
+			// L1 エスカレーションは予算超過時のみ発生させる。
+			// これにより auto reply の cooldown が正常に働く (issue #267)。
 			slog.Error("[persistent] query error", "task_uuid", taskUUID, "turn", turn+1, "err", err)
-			return escalateToL1(ctx, client, journal, msg, taskUUID, turn+1, fmt.Sprintf("error: %v", err))
+			return err
 		}
 
 		// 完了マーカーを検出したか確認（feature flag が有効の場合のみ）
-		if markerEnabled && usage.CompletionMarkerUUID != "" {
-			if usage.CompletionMarkerUUID == taskUUID {
-				slog.Info("[persistent] task completed successfully",
-					"task_uuid", taskUUID,
-					"turn", turn+1,
-					"elapsed_s", fmt.Sprintf("%.0f", time.Since(deadline.Add(-persistentTimeBudget)).Seconds()),
-				)
-				// 完了通知を送信
-				completionMsg := fmt.Sprintf(
-					"[永続化タスク完了] タスクが正常に完了しました。\n"+
-						"- task_uuid: %s\n"+
-						"- ターン数: %d",
-					taskUUID, turn+1,
-				)
-				_ = journalledSend(ctx, client, journal, msg.Sender, completionMsg, msg.ID)
-				return nil
+		if markerEnabled {
+			if usage.CompletionMarkerUUID != "" {
+				if usage.CompletionMarkerUUID == taskUUID {
+					slog.Info("[persistent] task completed successfully",
+						"task_uuid", taskUUID,
+						"turn", turn+1,
+						"elapsed_s", fmt.Sprintf("%.0f", time.Since(deadline.Add(-persistentTimeBudget)).Seconds()),
+					)
+					// 完了通知を送信
+					completionMsg := fmt.Sprintf(
+						"[永続化タスク完了] タスクが正常に完了しました。\n"+
+							"- task_uuid: %s\n"+
+							"- ターン数: %d",
+						taskUUID, turn+1,
+					)
+					_ = journalledSend(ctx, client, journal, msg.Sender, completionMsg, msg.ID)
+					return nil
+				}
+				// UUID が一致しない場合は警告
+				slog.Warn("[persistent] completion marker UUID mismatch — ignoring",
+					"expected", taskUUID, "got", usage.CompletionMarkerUUID, "turn", turn+1)
 			}
-			// UUID が一致しない場合は警告
-			slog.Warn("[persistent] completion marker UUID mismatch — ignoring",
-				"expected", taskUUID, "got", usage.CompletionMarkerUUID, "turn", turn+1)
+		} else {
+			// 完了マーカー機能が無効の場合は、query が成功したら即座に終了する。
+			// これにより、元の runPrompt と同じ動作になる (1ターンで終了)。
+			slog.Info("→ message processed", "msg_id", msg.ID, "from", msg.Sender)
+			return nil
 		}
 	}
 

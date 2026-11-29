@@ -556,7 +556,24 @@ func handleOne(
 	prompt := formatPrompt("@"+cfg.Participant, msg, cfg.GitHubFooter, threadCtx, time.Now())
 
 	// issue #252 (#446): 永続化タスクモードで実行（完了マーカー機能の有効/無効は runPersistentTask 内で制御）
-	return runPersistentTask(ctx, client, runner, msg, prompt, cfg, tracker, journal)
+	err := runPersistentTask(ctx, client, runner, msg, prompt, cfg, tracker, journal)
+	if err != nil {
+		// query エラー時は auto error reply を送信する (issue #267 cooldown 適用)。
+		// runPersistentTask 内で L1 エスカレーションは発生させず、ここで auto error reply を送信する。
+		// ctx.Err() != nil の場合は interrupt notice を送信する (issue #337)。
+		if ctx.Err() != nil {
+			slog.Info("handleOne: persistent task cancelled by shutdown — sending interrupt notice (issue #337)",
+				"msg_id", msg.ID, "err", err)
+			sendInterruptNotice(ctx, client, journal, msg)
+			return err
+		}
+		// issue #268: limit 到達は auto 返信せず、呼び出し側に休眠を指示
+		if lim := asLimitError(err); lim != nil {
+			return lim
+		}
+		sendAutoErrorReply(ctx, client, runner, journal, msg, fmt.Sprint(err))
+	}
+	return err
 }
 
 // runPrompt は prompt を claude に流し、失敗時のリトライ・依頼主への通知までを行う。
