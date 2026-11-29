@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"testing"
-	"time"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
 )
@@ -288,15 +287,11 @@ func TestRunPersistentTask_ContinuationPromptContainsInitial(t *testing.T) {
 				os.Unsetenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
 			}
 
-			// persistentMaxTurns を一時的に変更
-			oldMaxTurns := persistentMaxTurns
-			persistentMaxTurns = tt.maxTurns
-			defer func() { persistentMaxTurns = oldMaxTurns }()
-
-			// persistentTimeBudget を短く設定
-			oldTimeBudget := persistentTimeBudget
-			persistentTimeBudget = 1 * time.Hour // 十分長く設定してタイムアウトしないようにする
-			defer func() { persistentTimeBudget = oldTimeBudget }()
+			// 環境変数で maxTurns と timeBudget を設定
+			os.Setenv("PERSISTENT_MAX_TURNS", fmt.Sprintf("%d", tt.maxTurns))
+			defer os.Unsetenv("PERSISTENT_MAX_TURNS")
+			os.Setenv("PERSISTENT_TIME_BUDGET_MINUTES", "60") // 十分長く設定してタイムアウトしないようにする
+			defer os.Unsetenv("PERSISTENT_TIME_BUDGET_MINUTES")
 
 			ctx := context.Background()
 			initialPrompt := "Test initial task prompt"
@@ -382,16 +377,12 @@ func TestRunPersistentTask_DisabledMarkerStillRuns(t *testing.T) {
 	}()
 	os.Unsetenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
 
-	// persistentMaxTurns を一時的に変更
+	// 環境変数で maxTurns と timeBudget を設定
 	maxTurns := 5
-	oldMaxTurns := persistentMaxTurns
-	persistentMaxTurns = maxTurns
-	defer func() { persistentMaxTurns = oldMaxTurns }()
-
-	// persistentTimeBudget を短く設定
-	oldTimeBudget := persistentTimeBudget
-	persistentTimeBudget = 1 * time.Hour
-	defer func() { persistentTimeBudget = oldTimeBudget }()
+	os.Setenv("PERSISTENT_MAX_TURNS", fmt.Sprintf("%d", maxTurns))
+	defer os.Unsetenv("PERSISTENT_MAX_TURNS")
+	os.Setenv("PERSISTENT_TIME_BUDGET_MINUTES", "60")
+	defer os.Unsetenv("PERSISTENT_TIME_BUDGET_MINUTES")
 
 	ctx := context.Background()
 	initialPrompt := "Test task for disabled marker"

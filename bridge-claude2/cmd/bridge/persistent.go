@@ -26,35 +26,33 @@ import (
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
 )
 
-var (
-	// persistentMaxTurns は永続化タスクの最大ターン数。
-	// 環境変数 PERSISTENT_MAX_TURNS で上書き可能 (デフォルト: 50)。
-	persistentMaxTurns = 50
-	// persistentTimeBudget は永続化タスクの時間予算。
-	// 環境変数 PERSISTENT_TIME_BUDGET_MINUTES で上書き可能 (デフォルト: 60 分)。
-	persistentTimeBudget = 60 * time.Minute
+const (
+	// defaultPersistentMaxTurns は永続化タスクのデフォルト最大ターン数。
+	defaultPersistentMaxTurns = 50
+	// defaultPersistentTimeBudgetMinutes は永続化タスクのデフォルト時間予算（分）。
+	defaultPersistentTimeBudgetMinutes = 60
 )
 
-func init() {
-	// 環境変数から persistentMaxTurns を読み取る
+// getPersistentMaxTurns は環境変数 PERSISTENT_MAX_TURNS から最大ターン数を読み取る。
+// 未設定または不正な値の場合は defaultPersistentMaxTurns を返す。
+func getPersistentMaxTurns() int {
 	if s := os.Getenv("PERSISTENT_MAX_TURNS"); s != "" {
 		if v, err := strconv.Atoi(s); err == nil && v > 0 {
-			persistentMaxTurns = v
-			slog.Info("persistent: MaxTurns overridden by env", "value", v)
-		} else {
-			slog.Warn("persistent: invalid PERSISTENT_MAX_TURNS, using default", "value", s, "default", persistentMaxTurns)
+			return v
 		}
 	}
+	return defaultPersistentMaxTurns
+}
 
-	// 環境変数から persistentTimeBudget を読み取る
+// getPersistentTimeBudget は環境変数 PERSISTENT_TIME_BUDGET_MINUTES から時間予算を読み取る。
+// 未設定または不正な値の場合は defaultPersistentTimeBudgetMinutes 分を返す。
+func getPersistentTimeBudget() time.Duration {
 	if s := os.Getenv("PERSISTENT_TIME_BUDGET_MINUTES"); s != "" {
 		if v, err := strconv.Atoi(s); err == nil && v > 0 {
-			persistentTimeBudget = time.Duration(v) * time.Minute
-			slog.Info("persistent: TimeBudget overridden by env", "minutes", v)
-		} else {
-			slog.Warn("persistent: invalid PERSISTENT_TIME_BUDGET_MINUTES, using default", "value", s, "default_minutes", 60)
+			return time.Duration(v) * time.Minute
 		}
 	}
+	return defaultPersistentTimeBudgetMinutes * time.Minute
 }
 
 // enableCompletionMarker は完了マーカー機能が有効かどうかを返す。
@@ -149,7 +147,10 @@ func runPersistentTask(
 	// 上流メッセージに含まれる可能性がある完了マーカー指示を削除して、UUID の混在を防ぐ
 	initialPrompt = cleanInitialPrompt(initialPrompt)
 
-	deadline := time.Now().Add(persistentTimeBudget)
+	// 環境変数から設定を読み取る（テスト時に t.Setenv で変更可能にするため）
+	maxTurns := getPersistentMaxTurns()
+	timeBudget := getPersistentTimeBudget()
+	deadline := time.Now().Add(timeBudget)
 
 	// issue #252: 完了マーカー機能は SDK 仕様確定まで feature flag で無効化
 	var taskUUID, marker string
@@ -162,15 +163,15 @@ func runPersistentTask(
 		slog.Info("[persistent] starting task with completion marker",
 			"task_uuid", taskUUID,
 			"msg_id", msg.ID,
-			"max_turns", persistentMaxTurns,
-			"time_budget_m", persistentTimeBudget.Minutes(),
+			"max_turns", maxTurns,
+			"time_budget_m", timeBudget.Minutes(),
 			"deadline", deadline.Format(time.RFC3339),
 		)
 	} else {
 		slog.Info("[persistent] starting task (completion marker disabled)",
 			"msg_id", msg.ID,
-			"max_turns", persistentMaxTurns,
-			"time_budget_m", persistentTimeBudget.Minutes(),
+			"max_turns", maxTurns,
+			"time_budget_m", timeBudget.Minutes(),
 			"deadline", deadline.Format(time.RFC3339),
 		)
 	}
@@ -188,10 +189,10 @@ func runPersistentTask(
 		prompt = fmt.Sprintf("%s\n\n"+
 			"【永続化タスク (issue #252)】この作業は完了まで継続します。"+
 			"bridge は最大 %d ターン、または %d 分まで実行を継続します。",
-			initialPrompt, persistentMaxTurns, int(persistentTimeBudget.Minutes()))
+			initialPrompt, maxTurns, int(timeBudget.Minutes()))
 	}
 
-	for turn := 0; turn < persistentMaxTurns && time.Now().Before(deadline); turn++ {
+	for turn := 0; turn < maxTurns && time.Now().Before(deadline); turn++ {
 		if turn > 0 {
 			// 2回目以降は継続プロンプト
 			// issue #252 (Phase 2 テスト結果): 元のタスク内容を含めて、UUID mismatch 後の再出力を可能にする
@@ -204,19 +205,19 @@ func runPersistentTask(
 						"注意: このマーカーの UUID を正確に出力することが重要です。"+
 						"前のターンで異なる UUID を出力した場合は、今回は上記の正しい UUID を出力してください。"+
 						"このマーカーが検出されるまで、タスクは継続します。",
-					turn+1, persistentMaxTurns, initialPrompt, marker)
+					turn+1, maxTurns, initialPrompt, marker)
 			} else {
 				prompt = fmt.Sprintf(
 					"【継続ターン %d / %d】\n\n"+
 						"元のタスク:\n%s\n\n"+
 						"作業を続けてください。",
-					turn+1, persistentMaxTurns, initialPrompt)
+					turn+1, maxTurns, initialPrompt)
 			}
 		}
 
 		slog.Info("[persistent] turn starting",
 			"turn", turn+1,
-			"max_turns", persistentMaxTurns,
+			"max_turns", maxTurns,
 			"remaining_time_s", fmt.Sprintf("%.0f", time.Until(deadline).Seconds()),
 		)
 
@@ -247,7 +248,7 @@ func runPersistentTask(
 					slog.Info("[persistent] task completed successfully",
 						"task_uuid", taskUUID,
 						"turn", turn+1,
-						"elapsed_s", fmt.Sprintf("%.0f", time.Since(deadline.Add(-persistentTimeBudget)).Seconds()),
+						"elapsed_s", fmt.Sprintf("%.0f", time.Since(deadline.Add(-timeBudget)).Seconds()),
 					)
 					// 完了通知を送信
 					completionMsg := fmt.Sprintf(
@@ -274,9 +275,9 @@ func runPersistentTask(
 	// 予算超過: L1 エスカレーション
 	exhaustedReason := "unknown"
 	if time.Now().After(deadline) {
-		exhaustedReason = fmt.Sprintf("time budget exhausted (%.0f minutes)", persistentTimeBudget.Minutes())
+		exhaustedReason = fmt.Sprintf("time budget exhausted (%.0f minutes)", timeBudget.Minutes())
 	} else {
-		exhaustedReason = fmt.Sprintf("max turns exhausted (%d turns)", persistentMaxTurns)
+		exhaustedReason = fmt.Sprintf("max turns exhausted (%d turns)", maxTurns)
 	}
 
 	logFields := []interface{}{"reason", exhaustedReason}
@@ -285,7 +286,7 @@ func runPersistentTask(
 	}
 	slog.Warn("[persistent] task budget exhausted — escalating to L1", logFields...)
 
-	return escalateToL1(ctx, client, journal, msg, taskUUID, persistentMaxTurns, exhaustedReason)
+	return escalateToL1(ctx, client, journal, msg, taskUUID, maxTurns, exhaustedReason)
 }
 
 // escalateToL1 は永続化タスクが予算超過した際に L1 (hub の上位層) へエスカレーションする。

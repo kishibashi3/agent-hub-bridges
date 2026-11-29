@@ -346,6 +346,8 @@ func TestQuery_TimeoutBeforeResult_NoAfterResultLogs(t *testing.T) {
 
 // result の後に claude を止めたら、依頼主に通知が 1 通届く (issue #395)。
 func TestHandleOne_TerminatedAfterResult_NotifiesRequester(t *testing.T) {
+	t.Setenv("PERSISTENT_MAX_TURNS", "1")
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "false")
 	withResultExitLimit(t, 300*time.Millisecond, 500*time.Millisecond)
 	script := writeAfterResultFakeClaude(t, "trap 'exit 143' TERM\nwhile :; do sleep 0.1; done")
 	client, cfg, runner, hub, journal := newTestEnv(t, script)
@@ -368,6 +370,8 @@ func TestHandleOne_TerminatedAfterResult_NotifiesRequester(t *testing.T) {
 // claude が result の後に自分で終われば、通知は出さない (issue #395)。
 // claude の env には background task の無効化が付く。
 func TestHandleOne_ExitAfterResult_NoNoticeAndBackgroundTasksDisabled(t *testing.T) {
+	t.Setenv("PERSISTENT_MAX_TURNS", "1")
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "false")
 	envLog := filepath.Join(t.TempDir(), "env")
 	script := writeAfterResultFakeClaude(t, fmt.Sprintf("env > '%s'\nexit 0", envLog))
 	client, cfg, runner, hub, journal := newTestEnv(t, script)
