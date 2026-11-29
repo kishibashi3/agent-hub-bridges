@@ -252,19 +252,22 @@ func (m *mockRunner) query(ctx context.Context, prompt, sessionID string, tracke
 // (issue #252 Phase 2 テスト結果: UUID mismatch 後の再出力を可能にするための回帰テスト)
 func TestRunPersistentTask_ContinuationPromptContainsInitial(t *testing.T) {
 	tests := []struct {
-		name          string
-		markerEnabled bool
-		maxTurns      int
+		name           string
+		markerEnabled  bool
+		maxTurns       int
+		expectedTurns  int // 実際に実行されるターン数
 	}{
 		{
 			name:          "with completion marker enabled",
 			markerEnabled: true,
 			maxTurns:      3,
+			expectedTurns: 3,
 		},
 		{
 			name:          "with completion marker disabled",
 			markerEnabled: false,
 			maxTurns:      3,
+			expectedTurns: 1, // マーカー無効時は1ターンで終了
 		},
 	}
 
@@ -337,8 +340,8 @@ func TestRunPersistentTask_ContinuationPromptContainsInitial(t *testing.T) {
 			}()
 
 			// 検証: 呼ばれた回数が期待通りか
-			if len(prompts) != tt.maxTurns {
-				t.Fatalf("expected %d prompts, got %d", tt.maxTurns, len(prompts))
+			if len(prompts) != tt.expectedTurns {
+				t.Fatalf("expected %d prompts, got %d", tt.expectedTurns, len(prompts))
 			}
 
 			// 検証: 2ターン目以降のプロンプトに initialPrompt が含まれているか
@@ -365,8 +368,8 @@ func TestRunPersistentTask_ContinuationPromptContainsInitial(t *testing.T) {
 }
 
 // TestRunPersistentTask_DisabledMarkerStillRuns は、
-// 完了マーカー機能が無効でも runPersistentTask が最大ターンまで実行されることを確認する。
-// (issue #252 Phase 2 テスト結果: flag 無効時の動作の回帰テスト)
+// 完了マーカー機能が無効の場合、runPersistentTask が1ターンで終了することを確認する。
+// (issue #252 Phase 2 テスト結果: flag 無効時は元の runPrompt と同じ動作 = 1ターンで終了)
 func TestRunPersistentTask_DisabledMarkerStillRuns(t *testing.T) {
 	// 環境変数を無効に設定
 	old := os.Getenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
@@ -418,9 +421,10 @@ func TestRunPersistentTask_DisabledMarkerStillRuns(t *testing.T) {
 		_ = runPersistentTask(ctx, nil, mock, msg, initialPrompt, &config{}, &activityTracker{}, journal)
 	}()
 
-	// 検証: 最大ターン数分 query が呼ばれたか
-	if queryCalls != maxTurns {
-		t.Errorf("expected %d query calls, got %d", maxTurns, queryCalls)
+	// 検証: マーカー無効時は1ターンで終了する
+	expectedCalls := 1
+	if queryCalls != expectedCalls {
+		t.Errorf("expected %d query calls (single turn), got %d", expectedCalls, queryCalls)
 	}
 }
 
