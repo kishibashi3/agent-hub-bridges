@@ -216,3 +216,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Go binaries
+bridge-*/bridge-*
+bridge-*/agenthubctl
+
+# Daily notes
+daily/
