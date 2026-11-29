@@ -677,11 +677,13 @@ func readUntilResult(ctx context.Context, scanner *bufio.Scanner, stdinWriter io
 			continue
 		}
 
-		// issue #252: 永続化タスクの完了マーカーを検出
-		if completionUUID := extractCompletionUUID(line); completionUUID != "" {
-			usage.CompletionMarkerUUID = completionUUID
-			slog.Info("runner: persistent task completion marker detected",
-				"uuid", completionUUID)
+		// issue #252: 永続化タスクの完了マーカーを検出（feature flag が有効の場合のみ）
+		if enableCompletionMarker() {
+			if completionUUID := extractCompletionUUID(line); completionUUID != "" {
+				usage.CompletionMarkerUUID = completionUUID
+				slog.Info("runner: persistent task completion marker detected",
+					"uuid", completionUUID)
+			}
 		}
 
 		var ev streamEvent

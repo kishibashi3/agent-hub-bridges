@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -30,6 +31,13 @@ const (
 	// persistentTimeBudget は永続化タスクの時間予算。
 	persistentTimeBudget = 60 * time.Minute
 )
+
+// enableCompletionMarker は完了マーカー機能が有効かどうかを返す。
+// SDK 側でプロトコル仕様が確定するまで、この機能は feature flag で無効化される。
+// 環境変数 ENABLE_PERSISTENT_TASK_COMPLETION_MARKER=true で有効化。
+func enableCompletionMarker() bool {
+	return os.Getenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER") == "true"
+}
 
 // taskCompletionMarker は inner claude が完了時に出力するマーカーの prefix。
 // SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>"
@@ -87,34 +95,62 @@ func runPersistentTask(
 	tracker *activityTracker,
 	journal *Journal,
 ) error {
-	taskUUID := generateTaskUUID()
 	deadline := time.Now().Add(persistentTimeBudget)
-	marker := taskCompletionMarker + " " + taskUUID
 
-	slog.Info("[persistent] starting task",
-		"task_uuid", taskUUID,
-		"msg_id", msg.ID,
-		"max_turns", persistentMaxTurns,
-		"time_budget_m", persistentTimeBudget.Minutes(),
-		"deadline", deadline.Format(time.RFC3339),
-	)
+	// issue #252: 完了マーカー機能は SDK 仕様確定まで feature flag で無効化
+	var taskUUID, marker string
+	markerEnabled := enableCompletionMarker()
 
-	// 初回 prompt にタスク UUID とマーカー指示を追加
-	// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式
-	prompt := fmt.Sprintf("%s\n\n"+
-		"【永続化タスク (issue #252)】この作業は完了まで継続します。"+
-		"作業が終わったら、必ず以下のマーカーを出力してください:\n%s\n"+
-		"このマーカーが出力されるまで、bridge は次のターンでプロンプトを送り続けます。",
-		initialPrompt, marker)
+	if markerEnabled {
+		taskUUID = generateTaskUUID()
+		// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式
+		marker = taskCompletionMarker + " " + taskUUID
+		slog.Info("[persistent] starting task with completion marker",
+			"task_uuid", taskUUID,
+			"msg_id", msg.ID,
+			"max_turns", persistentMaxTurns,
+			"time_budget_m", persistentTimeBudget.Minutes(),
+			"deadline", deadline.Format(time.RFC3339),
+		)
+	} else {
+		slog.Info("[persistent] starting task (completion marker disabled)",
+			"msg_id", msg.ID,
+			"max_turns", persistentMaxTurns,
+			"time_budget_m", persistentTimeBudget.Minutes(),
+			"deadline", deadline.Format(time.RFC3339),
+		)
+	}
+
+	// 初回 prompt
+	var prompt string
+	if markerEnabled {
+		// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式
+		prompt = fmt.Sprintf("%s\n\n"+
+			"【永続化タスク (issue #252)】この作業は完了まで継続します。"+
+			"作業が終わったら、必ず以下のマーカーを出力してください:\n%s\n"+
+			"このマーカーが出力されるまで、bridge は次のターンでプロンプトを送り続けます。",
+			initialPrompt, marker)
+	} else {
+		prompt = fmt.Sprintf("%s\n\n"+
+			"【永続化タスク (issue #252)】この作業は完了まで継続します。"+
+			"bridge は最大 %d ターン、または %d 分まで実行を継続します。",
+			initialPrompt, persistentMaxTurns, int(persistentTimeBudget.Minutes()))
+	}
 
 	for turn := 0; turn < persistentMaxTurns && time.Now().Before(deadline); turn++ {
 		if turn > 0 {
 			// 2回目以降は継続プロンプト
-			// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式
-			prompt = fmt.Sprintf(
-				"作業を続けてください。終わったら以下のマーカーを出力してください:\n%s\n"+
-					"ターン: %d / %d",
-				marker, turn+1, persistentMaxTurns)
+			if markerEnabled {
+				// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式
+				prompt = fmt.Sprintf(
+					"作業を続けてください。終わったら以下のマーカーを出力してください:\n%s\n"+
+						"ターン: %d / %d",
+					marker, turn+1, persistentMaxTurns)
+			} else {
+				prompt = fmt.Sprintf(
+					"作業を続けてください。ターン: %d / %d",
+					turn+1, persistentMaxTurns)
+			}
 		}
 
 		slog.Info("[persistent] turn starting",
@@ -148,8 +184,8 @@ func runPersistentTask(
 			return escalateToL1(ctx, client, journal, msg, taskUUID, turn+1, fmt.Sprintf("error: %v", err))
 		}
 
-		// 完了マーカーを検出したか確認
-		if usage.CompletionMarkerUUID != "" {
+		// 完了マーカーを検出したか確認（feature flag が有効の場合のみ）
+		if markerEnabled && usage.CompletionMarkerUUID != "" {
 			if usage.CompletionMarkerUUID == taskUUID {
 				slog.Info("[persistent] task completed successfully",
 					"task_uuid", taskUUID,
@@ -180,8 +216,11 @@ func runPersistentTask(
 		exhaustedReason = fmt.Sprintf("max turns exhausted (%d turns)", persistentMaxTurns)
 	}
 
-	slog.Warn("[persistent] task budget exhausted — escalating to L1",
-		"task_uuid", taskUUID, "reason", exhaustedReason)
+	logFields := []interface{}{"reason", exhaustedReason}
+	if markerEnabled {
+		logFields = append(logFields, "task_uuid", taskUUID)
+	}
+	slog.Warn("[persistent] task budget exhausted — escalating to L1", logFields...)
 
 	return escalateToL1(ctx, client, journal, msg, taskUUID, persistentMaxTurns, exhaustedReason)
 }
@@ -197,21 +236,36 @@ func escalateToL1(
 	turns int,
 	reason string,
 ) error {
-	escalationMsg := fmt.Sprintf(
-		"[L1 エスカレーション] 永続化タスクが予算超過しました。\n"+
-			"- task_uuid: %s\n"+
-			"- ターン数: %d\n"+
-			"- 理由: %s\n"+
-			"- 元メッセージ ID: %s",
-		taskUUID, turns, reason, msg.ID,
-	)
+	var escalationMsg string
+	if taskUUID != "" {
+		escalationMsg = fmt.Sprintf(
+			"[L1 エスカレーション] 永続化タスクが予算超過しました。\n"+
+				"- task_uuid: %s\n"+
+				"- ターン数: %d\n"+
+				"- 理由: %s\n"+
+				"- 元メッセージ ID: %s",
+			taskUUID, turns, reason, msg.ID,
+		)
+	} else {
+		escalationMsg = fmt.Sprintf(
+			"[L1 エスカレーション] 永続化タスクが予算超過しました。\n"+
+				"- ターン数: %d\n"+
+				"- 理由: %s\n"+
+				"- 元メッセージ ID: %s\n"+
+				"（注: 完了マーカー機能は無効化されています）",
+			turns, reason, msg.ID,
+		)
+	}
 
-	slog.Error("[persistent] L1 escalation",
-		"task_uuid", taskUUID,
+	logFields := []interface{}{
 		"turns", turns,
 		"reason", reason,
 		"msg_id", msg.ID,
-	)
+	}
+	if taskUUID != "" {
+		logFields = append(logFields, "task_uuid", taskUUID)
+	}
+	slog.Error("[persistent] L1 escalation", logFields...)
 
 	// journalled send で hub へ通知
 	if err := journalledSend(ctx, client, journal, msg.Sender, escalationMsg, msg.ID); err != nil {
