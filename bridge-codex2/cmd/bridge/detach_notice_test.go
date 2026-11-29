@@ -389,16 +389,16 @@ func TestSupervisorLost_StartZeroRealSupervisorRunning(t *testing.T) {
 	gate := filepath.Join(t.TempDir(), "gate")
 	rec := startDetach(t, dir, "--", "while [ ! -e '"+gate+"' ]; do sleep 0.05; done")
 
-	// 見届け役が確実に起動していることを待つ
+	// 見届け役の exec が完了していることを待つ (kill(pid, 0) では exec 前の子プロセスでも成功するため不十分)
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if err := syscall.Kill(rec.SupervisorPID, 0); err == nil {
+		if isDetachSupervisor(rec.SupervisorPID, rec.ID) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := syscall.Kill(rec.SupervisorPID, 0); err != nil {
-		t.Fatalf("supervisor did not start: %v", err)
+	if !isDetachSupervisor(rec.SupervisorPID, rec.ID) {
+		t.Fatalf("supervisor did not start")
 	}
 
 	rec.SupervisorStart = 0
