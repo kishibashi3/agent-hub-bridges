@@ -442,3 +442,76 @@ func contains(s, substr string) bool {
 	}
 	return false
 }
+
+// TestCleanInitialPrompt は cleanInitialPrompt が既存の完了マーカー指示を除去することを確認する。
+// Phase 2 テスト issue: UUID mismatch 後の再出力失敗 — 上流メッセージに含まれる UUID 指示との混在を防ぐ。
+func TestCleanInitialPrompt(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		want     string
+		mustNot  []string // これらの文字列が結果に含まれていてはいけない
+	}{
+		{
+			name: "removes persistent task block with UUID",
+			input: `あなたは agent-hub の peer worker @test として動いています。
+元のタスク: カウントダウンを実行してください。
+
+【永続化タスク (issue #252)】この作業は完了まで継続します。作業が終わったら、必ず以下のマーカーを出力してください:
+TASK_COMPLETION_UUID: f2e9c526-bce7-4420-ab50-a292ec996bc3
+このマーカーが出力されるまで、bridge は次のターンでプロンプトを送り続けます。
+
+【GitHub 投稿ルール】
+footer を付けること。`,
+			want: `あなたは agent-hub の peer worker @test として動いています。
+元のタスク: カウントダウンを実行してください.
+
+【GitHub 投稿ルール】
+footer を付けること.
+`,
+			mustNot: []string{"永続化タスク", "TASK_COMPLETION_UUID", "f2e9c526-bce7-4420-ab50-a292ec996bc3"},
+		},
+		{
+			name: "removes standalone UUID line",
+			input: `元のタスク内容です。
+TASK_COMPLETION_UUID: 12345678-1234-4000-8000-123456789abc
+その他の内容です。`,
+			want: `元のタスク内容です.
+その他の内容です.
+`,
+			mustNot: []string{"TASK_COMPLETION_UUID", "12345678-1234-4000-8000-123456789abc"},
+		},
+		{
+			name: "handles multiple UUID occurrences",
+			input: `タスク1: 完了マーカー TASK_COMPLETION_UUID: aaaa0000-0000-4000-8000-000000000000
+【永続化タスク (issue #252)】完了時に TASK_COMPLETION_UUID: bbbb0000-0000-4000-8000-000000000000 を出力。
+タスク2: その他の作業`,
+			want:    `タスク1: 完了マーカー \nタスク2: その他の作業\n`,
+			mustNot: []string{"TASK_COMPLETION_UUID", "aaaa0000", "bbbb0000", "永続化タスク"},
+		},
+		{
+			name:    "no-op when no markers present",
+			input:   `通常のタスク内容です。\nUUID は含まれていません。`,
+			want:    `通常のタスク内容です.\nUUID は含まれていません.` + "\n",
+			mustNot: []string{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := cleanInitialPrompt(tt.input)
+
+			// mustNot のチェック: これらの文字列が含まれていてはいけない
+			for _, forbidden := range tt.mustNot {
+				if containsString(got, forbidden) {
+					t.Errorf("cleanInitialPrompt() result must not contain %q, but got:\n%s", forbidden, got)
+				}
+			}
+
+			// 結果が空でないことを確認（元の内容が完全に消えていないか）
+			if len(tt.input) > 0 && len(got) == 0 {
+				t.Errorf("cleanInitialPrompt() removed all content, expected some content to remain")
+			}
+		})
+	}
+}

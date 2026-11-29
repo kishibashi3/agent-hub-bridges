@@ -105,6 +105,25 @@ func extractCompletionUUID(output string) string {
 	return candidateUUID
 }
 
+// cleanInitialPrompt は initialPrompt から既存の完了マーカー指示を除去する。
+// 上流のメッセージに含まれる可能性がある TASK_COMPLETION_UUID 指示を削除して、
+// UUID の混在による混乱を防ぐ (Phase 2 テスト issue: UUID mismatch 後の再出力失敗)。
+func cleanInitialPrompt(prompt string) string {
+	// 【永続化タスク (issue #252)】セクション全体を削除
+	// パターン: 【永続化タスク ... から次の【または文末まで
+	persistentTaskPattern := regexp.MustCompile(`(?s)【永続化タスク \(issue #252\)】.*?(?:【|$)`)
+	cleaned := persistentTaskPattern.ReplaceAllString(prompt, "")
+
+	// 残った TASK_COMPLETION_UUID: 行を削除
+	uuidLinePattern := regexp.MustCompile(`(?m)^.*TASK_COMPLETION_UUID:.*$\n?`)
+	cleaned = uuidLinePattern.ReplaceAllString(cleaned, "")
+
+	// 末尾の余分な改行を整理
+	cleaned = strings.TrimRight(cleaned, "\n") + "\n"
+
+	return cleaned
+}
+
 // queryRunner は claude に query を送信するインターフェース。
 // テスト時にモック可能にするために定義。
 type queryRunner interface {
@@ -126,6 +145,10 @@ func runPersistentTask(
 	tracker *activityTracker,
 	journal *Journal,
 ) error {
+	// Phase 2 テスト issue: UUID mismatch 後の再出力失敗
+	// 上流メッセージに含まれる可能性がある完了マーカー指示を削除して、UUID の混在を防ぐ
+	initialPrompt = cleanInitialPrompt(initialPrompt)
+
 	deadline := time.Now().Add(persistentTimeBudget)
 
 	// issue #252: 完了マーカー機能は SDK 仕様確定まで feature flag で無効化
@@ -177,7 +200,10 @@ func runPersistentTask(
 				prompt = fmt.Sprintf(
 					"【継続ターン %d / %d】\n\n"+
 						"元のタスク:\n%s\n\n"+
-						"作業を続けてください。終わったら必ず以下のマーカーを出力してください:\n%s",
+						"作業を続けてください。作業が終わったら、必ず以下の完了マーカーを**正確に**出力してください:\n%s\n\n"+
+						"注意: このマーカーの UUID を正確に出力することが重要です。"+
+						"前のターンで異なる UUID を出力した場合は、今回は上記の正しい UUID を出力してください。"+
+						"このマーカーが検出されるまで、タスクは継続します。",
 					turn+1, persistentMaxTurns, initialPrompt, marker)
 			} else {
 				prompt = fmt.Sprintf(
