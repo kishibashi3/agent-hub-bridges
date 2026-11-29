@@ -1,8 +1,73 @@
 package main
 
 import (
+	"os"
 	"testing"
 )
+
+func TestEnableCompletionMarker(t *testing.T) {
+	tests := []struct {
+		name    string
+		envVal  string
+		want    bool
+		setEnv  bool
+	}{
+		{
+			name:   "not set (default: disabled)",
+			setEnv: false,
+			want:   false,
+		},
+		{
+			name:   "set to true",
+			envVal: "true",
+			setEnv: true,
+			want:   true,
+		},
+		{
+			name:   "set to false",
+			envVal: "false",
+			setEnv: true,
+			want:   false,
+		},
+		{
+			name:   "set to empty",
+			envVal: "",
+			setEnv: true,
+			want:   false,
+		},
+		{
+			name:   "set to invalid value",
+			envVal: "yes",
+			setEnv: true,
+			want:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// 環境変数をクリーンアップ
+			old := os.Getenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
+			defer func() {
+				if old != "" {
+					os.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", old)
+				} else {
+					os.Unsetenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
+				}
+			}()
+
+			if tt.setEnv {
+				os.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", tt.envVal)
+			} else {
+				os.Unsetenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
+			}
+
+			got := enableCompletionMarker()
+			if got != tt.want {
+				t.Errorf("enableCompletionMarker() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestGenerateTaskUUID(t *testing.T) {
 	uuid1 := generateTaskUUID()
