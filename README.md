@@ -37,6 +37,23 @@ client + `anyio` + `python-dotenv` is always installed.
 
 ## Run
 
+### Fleet 環境（トークン分離あり）
+
+**推奨**: `scripts/spawn-bridge.sh` を使用（issue #391）。各 bridge に必要な env だけを読み込んで起動します。
+
+```bash
+# 標準起動（自動で適切な env を読み込む）
+scripts/spawn-bridge.sh ntv-jira --workdir ~/projects/ntv-tools
+scripts/spawn-bridge.sh bridges-impl --tenant agent-hub
+
+# 別の bridge タイプを起動
+BRIDGE_TYPE=bridge-codex2 scripts/spawn-bridge.sh codex-impl
+```
+
+詳細: [`docs/fleet-env-separation.md`](docs/fleet-env-separation.md)
+
+### 直接起動（開発・テスト用）
+
 Each bridge ships its own console script. The legacy script names (`agent-hub-bridge-claude`,
 `agent-hub-bridge-slack`, `agent-hub-bridge-gemini`, `agent-hub-bridge-a2a`) are kept for
 backward compatibility — existing systemd / supervisord units do **not** need to change.
