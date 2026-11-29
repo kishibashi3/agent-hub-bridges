@@ -52,6 +52,7 @@
 //	AGENT_HUB_THREAD_MAX_MESSAGES optional  段 2 で添える前の便の数の上限 (default: 10。直近から数える)
 //	AGENT_HUB_THREAD_MAX_CHARS  optional    段 2 で添える本文の合計文字数の上限 (default: 8000)
 //	IDLE_TIMEOUT_SECONDS        optional    warm idle タイムアウト秒数 (default: 900 = 15分; 0 = 無効; issue #453)
+//	AGENT_HUB_DETACH_RETENTION_DAYS optional 便を出し終わった detach ファイルの保持日数 (default: 7; issue #424)
 //	BRIDGE_LOG_DIR              optional    ログディレクトリ (省略 = ~/.agent-hub/logs/; --log-file が優先)
 //	BRIDGE_LOG_FILE             optional    ログファイルパス (省略 = BRIDGE_LOG_DIR/bridge-<participant>.log)
 //
@@ -126,6 +127,9 @@ type config struct {
 	// 起動時に必ず journal dir の下に決まる (parseConfig)。"" になるのは cfg を直接組む test だけで、
 	// そのときは claude に detach の env を渡さず、便も出さない。
 	DetachDir string
+	// DetachRetentionDays は便を出し終わった (`.notified` がある) 処理のファイルを何日間
+	// 保持するか (issue #424)。環境変数 AGENT_HUB_DETACH_RETENTION_DAYS で設定可能。
+	DetachRetentionDays int
 	// ScannerBufferSize は stream-json bufio.Scanner のバッファサイズ (bytes)。
 	// AGENT_HUB_SCANNER_BUFFER_SIZE env で設定可能 (例: "4MB", "8MB")。デフォルト 4MB。
 	ScannerBufferSize int
@@ -286,6 +290,12 @@ func parseConfig() (*config, error) {
 		return nil, err
 	}
 
+	// detach retention days: AGENT_HUB_DETACH_RETENTION_DAYS env > 7 days (issue #424)
+	resolvedDetachRetentionDays, err := resolveDetachRetentionDays()
+	if err != nil {
+		return nil, err
+	}
+
 	// journal dir: AGENT_HUB_JOURNAL_DIR env > ~/.agent-hub/journals (HOME がなければ起動エラー)
 	resolvedJournalDir, err := journalDir()
 	if err != nil {
@@ -322,28 +332,29 @@ func parseConfig() (*config, error) {
 	}
 
 	cfg := &config{
-		Participant:       participantVal,
-		DisplayName:       resolvedDisplayName,
-		AgentHubURL:       url,
-		GitHubPAT:         pat,
-		Tenant:            resolvedTenant,
-		Workdir:           wd,
-		ClaudeCLI:         claudeCLI,
-		Model:             resolvedModel,
-		Mode:              *mode,
-		AddDirs:           normalizedAddDirs,
-		LogLevel:          *logLevel,
-		LogFile:           resolvedLogFile,
-		ReconnectBackoff:  *reconnectBackoff,
-		MaxRetries:        *maxRetries,
-		SubprocessTimeout: resolvedSubprocessTimeout,
-		MaxQueryRetries:   resolvedMaxQueryRetries,
-		ScannerBufferSize: resolvedScannerBufferSize,
-		JournalDir:        resolvedJournalDir,
-		ContextStage:      resolvedContextStage,
-		ThreadContext:     resolvedThreadContext,
-		ReapLeftovers:     resolvedReapLeftovers,
-		IdleTimeout:       resolvedIdleTimeout,
+		Participant:          participantVal,
+		DisplayName:          resolvedDisplayName,
+		AgentHubURL:          url,
+		GitHubPAT:            pat,
+		Tenant:               resolvedTenant,
+		Workdir:              wd,
+		ClaudeCLI:            claudeCLI,
+		Model:                resolvedModel,
+		Mode:                 *mode,
+		AddDirs:              normalizedAddDirs,
+		LogLevel:             *logLevel,
+		LogFile:              resolvedLogFile,
+		ReconnectBackoff:     *reconnectBackoff,
+		MaxRetries:           *maxRetries,
+		SubprocessTimeout:    resolvedSubprocessTimeout,
+		MaxQueryRetries:      resolvedMaxQueryRetries,
+		ScannerBufferSize:    resolvedScannerBufferSize,
+		JournalDir:           resolvedJournalDir,
+		ContextStage:         resolvedContextStage,
+		ThreadContext:        resolvedThreadContext,
+		ReapLeftovers:        resolvedReapLeftovers,
+		IdleTimeout:          resolvedIdleTimeout,
+		DetachRetentionDays:  resolvedDetachRetentionDays,
 	}
 	// issue #395: detach の記録は journal dir の下に participant (tenant) ごとに置く
 	cfg.DetachDir = filepath.Join(resolvedJournalDir, "detached", cfg.stateKey())
@@ -593,6 +604,7 @@ func main() {
 		"scanner_buffer_size", cfg.ScannerBufferSize,
 		"reap_leftovers", cfg.ReapLeftovers,
 		"idle_timeout_s", cfg.IdleTimeout.Seconds(),
+		"detach_retention_days", cfg.DetachRetentionDays,
 		"add_dirs_count", len(cfg.AddDirs),
 		"log_file", orDefault(cfg.LogFile, "(stderr only)"),
 	)
@@ -731,6 +743,20 @@ func resolveIdleTimeout() (time.Duration, error) {
 		return 0, fmt.Errorf("IDLE_TIMEOUT_SECONDS %q: must be a non-negative integer", envVal)
 	}
 	return time.Duration(n) * time.Second, nil
+}
+
+// resolveDetachRetentionDays は AGENT_HUB_DETACH_RETENTION_DAYS env を解決する (issue #424)。
+// 優先順位: AGENT_HUB_DETACH_RETENTION_DAYS env > 7 (default)
+func resolveDetachRetentionDays() (int, error) {
+	envVal := os.Getenv("AGENT_HUB_DETACH_RETENTION_DAYS")
+	if envVal == "" {
+		return detachRetentionDaysDefault, nil
+	}
+	var n int
+	if _, err := fmt.Sscan(envVal, &n); err != nil || n < 0 {
+		return 0, fmt.Errorf("AGENT_HUB_DETACH_RETENTION_DAYS %q: must be a non-negative integer", envVal)
+	}
+	return n, nil
 }
 
 // resolveMaxQueryRetries は --max-query-retries フラグ値 (-1 = 未指定) を解決する。

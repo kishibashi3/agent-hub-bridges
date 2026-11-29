@@ -486,3 +486,126 @@ func TestDeliverDetachNotices_RecordIDMismatch_NotifiedOnce(t *testing.T) {
 		t.Errorf("pending = %d, want 0", len(ns))
 	}
 }
+
+// cleanupOldDetachFiles は .notified があり終了から retentionDays 日を過ぎた処理のファイルを消す (issue #424)。
+// .notified が無い (便をまだ出していない) 処理のファイルは消さない。
+func TestCleanupOldDetachFiles_RemovesOldNotifiedOnly(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	cutoff8d := now.Add(-8 * 24 * time.Hour) // 8 日前 (保持期間 7 日を超える)
+	cutoff5d := now.Add(-5 * 24 * time.Hour) // 5 日前 (保持期間内)
+
+	cases := []struct {
+		id       string
+		ended    time.Time
+		notified bool
+		wantGone bool
+	}{
+		{"old-notified", cutoff8d, true, true},      // 8 日前・便出し済み → 削除される
+		{"recent-notified", cutoff5d, true, false},  // 5 日前・便出し済み → 残る
+		{"old-no-notify", cutoff8d, false, false},   // 8 日前・便未配送 → 残る
+		{"recent-no-notify", cutoff5d, false, false}, // 5 日前・便未配送 → 残る
+	}
+
+	for _, c := range cases {
+		rec := detachRecord{
+			ID:        c.id,
+			Argv:      []string{"x"},
+			Session:   "@s",
+			StartedAt: c.ended.UTC().Format(time.RFC3339Nano),
+			LogPath:   filepath.Join(dir, c.id+".log"),
+		}
+		res := detachResult{
+			ExitCode: 0,
+			EndedAt:  c.ended.UTC().Format(time.RFC3339Nano),
+		}
+		if err := writeJSONFile(filepath.Join(dir, c.id+".json"), rec); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, c.id+".log"), []byte("output"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeJSONFile(filepath.Join(dir, c.id+".done.json"), res); err != nil {
+			t.Fatal(err)
+		}
+		if c.notified {
+			if err := os.WriteFile(filepath.Join(dir, c.id+".notified"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	cleanupOldDetachFiles(dir, now, 7)
+
+	for _, c := range cases {
+		files := []string{".json", ".log", ".done.json", ".notified"}
+		for _, ext := range files {
+			path := filepath.Join(dir, c.id+ext)
+			_, err := os.Stat(path)
+			exists := err == nil
+			if c.wantGone && exists {
+				t.Errorf("%s%s: want deleted, still exists", c.id, ext)
+			}
+			if !c.wantGone && !exists && !(ext == ".notified" && !c.notified) {
+				t.Errorf("%s%s: want kept, but deleted", c.id, ext)
+			}
+		}
+	}
+}
+
+// cleanupOldDetachFiles は retentionDays <= 0 なら何もしない。
+func TestCleanupOldDetachFiles_DisabledWhenZero(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	old := now.Add(-10 * 24 * time.Hour)
+	rec := detachRecord{
+		ID:        "old",
+		Argv:      []string{"x"},
+		Session:   "@s",
+		StartedAt: old.UTC().Format(time.RFC3339Nano),
+		LogPath:   filepath.Join(dir, "old.log"),
+	}
+	res := detachResult{ExitCode: 0, EndedAt: old.UTC().Format(time.RFC3339Nano)}
+	if err := writeJSONFile(filepath.Join(dir, "old.json"), rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSONFile(filepath.Join(dir, "old.done.json"), res); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "old.notified"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cleanupOldDetachFiles(dir, now, 0)
+
+	if _, err := os.Stat(filepath.Join(dir, "old.json")); err != nil {
+		t.Errorf("retentionDays=0 must not delete, but file gone")
+	}
+}
+
+// cleanupOldDetachFiles は .done.json が無い (LOST) 場合、開始時刻から判定する。
+func TestCleanupOldDetachFiles_LostUsesStartTime(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	old := now.Add(-10 * 24 * time.Hour)
+	rec := detachRecord{
+		ID:        "lost-old",
+		Argv:      []string{"x"},
+		Session:   "@s",
+		StartedAt: old.UTC().Format(time.RFC3339Nano),
+		LogPath:   filepath.Join(dir, "lost-old.log"),
+	}
+	if err := writeJSONFile(filepath.Join(dir, "lost-old.json"), rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "lost-old.notified"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// .done.json は無い (LOST)
+
+	cleanupOldDetachFiles(dir, now, 7)
+
+	if _, err := os.Stat(filepath.Join(dir, "lost-old.json")); err == nil {
+		t.Error("LOST の古い処理のファイルが削除されなかった")
+	}
+}
