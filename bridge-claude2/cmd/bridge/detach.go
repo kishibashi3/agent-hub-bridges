@@ -453,8 +453,14 @@ func deliverDetachNotice(
 		"id", id, "session", n.Record.Session, "caused_by", n.Record.CausedBy,
 		"exit_code", resultField(n), "lost", n.Lost)
 	origin := fetchDetachOrigin(ctx, client, n.Record.CausedBy, cfg.ContextStage, cfg.ThreadContext)
+	// issue #463: footer を動的に生成し、実際のモデル名を反映する
+	model := runner.lastUsedModel
+	if model == "" {
+		model = cfg.Model
+	}
+	footer := buildGitHubFooter(cfg.Participant, bridgeType, model)
 	interrupted, err := runPromptReport(ctx, client, runner, msg,
-		formatDetachPrompt("@"+cfg.Participant, n, origin, now, cfg.GitHubFooter, cfg.DetachDir), cfg, tracker, journal,
+		formatDetachPrompt("@"+cfg.Participant, n, origin, now, footer, cfg.DetachDir), cfg, tracker, journal,
 		func() {
 			// issue #437: 中断通知の送信前に印を外す (SIGKILL までの 5 秒を稼ぐ)
 			unmarkDetachNotified(cfg.DetachDir, id)

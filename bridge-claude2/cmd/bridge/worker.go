@@ -601,7 +601,13 @@ func handleOne(
 	if cfg.ContextStage == contextStageThread {
 		threadCtx = fetchThreadContext(ctx, client, msg, cfg.ThreadContext).Text
 	}
-	prompt := formatPrompt("@"+cfg.Participant, msg, cfg.GitHubFooter, threadCtx, time.Now())
+	// issue #463: footer を query ごとに動的に生成し、実際のモデル名を反映する
+	model := runner.lastUsedModel
+	if model == "" {
+		model = cfg.Model
+	}
+	footer := buildGitHubFooter(cfg.Participant, bridgeType, model)
+	prompt := formatPrompt("@"+cfg.Participant, msg, footer, threadCtx, time.Now())
 
 	// issue #252 (#446): 永続化タスクモードで実行（完了マーカー機能の有効/無効は runPersistentTask 内で制御）
 	err := runPersistentTask(ctx, client, runner, msg, prompt, cfg, tracker, journal)

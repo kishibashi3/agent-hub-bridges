@@ -133,8 +133,6 @@ type config struct {
 	// ScannerBufferSize は stream-json bufio.Scanner のバッファサイズ (bytes)。
 	// AGENT_HUB_SCANNER_BUFFER_SIZE env で設定可能 (例: "4MB", "8MB")。デフォルト 4MB。
 	ScannerBufferSize int
-	// GitHubFooter は bridge が真値から組成した GitHub 投稿用 footer (issue #245)。
-	GitHubFooter string
 	// ContextStage は AGENT_HUB_CONTEXT_STAGE で指定された文脈の段 (issue #339)。
 	// none / last では起動ログに出すだけ (段 1 で動く)。thread なら handleOne で前の便を添える。
 	ContextStage contextStage
@@ -588,9 +586,9 @@ func main() {
 	closeLogger := setupLogger(cfg.LogLevel, cfg.LogFile)
 	defer closeLogger()
 
-	// issue #245: GitHub 投稿 footer を真値から組成する。
-	// formatPrompt で毎メッセージ内側 Claude に注入される。
-	cfg.GitHubFooter = buildGitHubFooter(cfg.Participant, bridgeType, cfg.Model)
+	// issue #463: footer は query ごとに動的に生成される (実モデル名を反映するため)。
+	// 起動ログには初期 footer (cfg.Model から生成) を参考表示する。
+	initialFooter := buildGitHubFooter(cfg.Participant, bridgeType, cfg.Model)
 
 	slog.Info(bridgeType+" starting",
 		"version", version,
@@ -598,7 +596,7 @@ func main() {
 		"workdir", cfg.Workdir,
 		"mode", cfg.Mode,
 		"model", orDefault(cfg.Model, "(claude default)"),
-		"github_footer", cfg.GitHubFooter,
+		"initial_github_footer", initialFooter,
 		"subprocess_timeout_s", cfg.SubprocessTimeout.Seconds(),
 		"max_query_retries", cfg.MaxQueryRetries,
 		"scanner_buffer_size", cfg.ScannerBufferSize,
