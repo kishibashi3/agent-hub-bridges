@@ -565,11 +565,15 @@ func handleOne(
 			slog.Info("handleOne: persistent task cancelled by shutdown — sending interrupt notice (issue #337)",
 				"msg_id", msg.ID, "err", err)
 			sendInterruptNotice(ctx, client, journal, msg)
-			return err
+			return nil // issue #337: interrupt notice 送信後は nil を返す (元の runPromptReport と同じ)
 		}
 		// issue #268: limit 到達は auto 返信せず、呼び出し側に休眠を指示
 		if lim := asLimitError(err); lim != nil {
 			return lim
+		}
+		// issue #264: inner session が既に返信済みの場合は auto error reply を送信しない
+		if errors.Is(err, errQueryFailedButAlreadyReplied) {
+			return err
 		}
 		sendAutoErrorReply(ctx, client, runner, journal, msg, fmt.Sprint(err))
 	}

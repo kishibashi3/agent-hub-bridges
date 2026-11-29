@@ -14,6 +14,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -32,6 +33,10 @@ const (
 	// defaultPersistentTimeBudgetMinutes は永続化タスクのデフォルト時間予算（分）。
 	defaultPersistentTimeBudgetMinutes = 60
 )
+
+// errQueryFailedButAlreadyReplied は query が失敗したが inner session が既に返信済みのため
+// auto error reply を送信しないことを示すエラー (issue #264)。
+var errQueryFailedButAlreadyReplied = errors.New("query failed but inner session already replied")
 
 // getPersistentMaxTurns は環境変数 PERSISTENT_MAX_TURNS から最大ターン数を読み取る。
 // 未設定または不正な値の場合は defaultPersistentMaxTurns を返す。
@@ -221,23 +226,49 @@ func runPersistentTask(
 			"remaining_time_s", fmt.Sprintf("%.0f", time.Until(deadline).Seconds()),
 		)
 
-		// ctx がキャンセル済みなら中断
-		if ctx.Err() != nil {
+		// ctx がキャンセル済みなら中断 (issue #337)
+		// Done() チャネルが閉じているかをチェックする。Err() だけだと stoppedCtx (テスト用の特別な ctx) で
+		// 誤動作する。stoppedCtx は Err() が non-nil だが Done() は閉じていないため、query を呼ぶべき。
+		select {
+		case <-ctx.Done():
 			slog.Info("[persistent] task interrupted by context cancellation",
 				"task_uuid", taskUUID, "turn", turn+1, "err", ctx.Err())
 			return ctx.Err()
+		default:
 		}
 
 		// runner.query を呼び出して claude に問い合わせ
 		usage, err := runner.query(ctx, prompt, msg.Sender, tracker)
 		// issue #267: telemetry span は query 成否に関わらず emit する
 		emitSpan(msg.ID, cfg.Model, usage)
+		// issue #264: inner session が他の inbound に返信/既読化した場合、次の GetMessages で
+		// 再 dispatch されないように記録する (runner が *claudeRunner の場合のみ)
+		if cr, ok := runner.(*claudeRunner); ok {
+			recordInnerHandled(cr, msg.ID, usage.InnerHandledIDs)
+		}
 
 		if err != nil {
 			// query エラー時は err を返して、呼び出し側で通常のエラーハンドリング (auto error reply) を行う。
 			// L1 エスカレーションは予算超過時のみ発生させる。
 			// これにより auto reply の cooldown が正常に働く (issue #267)。
 			slog.Error("[persistent] query error", "task_uuid", taskUUID, "turn", turn+1, "err", err)
+			// issue #264/#266: inner session が処理中 inbound (msg.ID) への返信を既に確認済みなら
+			// auto error reply を送信しない (二重送信防止)。errQueryFailedButAlreadyReplied を返すことで
+			// handleOne 側の sendAutoErrorReply をスキップする。
+			if usage.repliedTo(msg.ID) {
+				slog.Warn("[persistent] query error but inner session already replied — "+
+					"skipping auto error reply to avoid duplicate (issue #264)",
+					"msg_id", msg.ID, "turn", turn+1)
+				return errQueryFailedButAlreadyReplied
+			}
+			// issue #337: ctx がキャンセル済みの場合は ctx.Err() を返す (interrupt notice 送信のため)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// issue #268: limit error を検出して limitReachedError を返す (休眠指示のため)
+			if lim := detectLimit(err, time.Now()); lim != nil {
+				return lim
+			}
 			return err
 		}
 
@@ -265,8 +296,19 @@ func runPersistentTask(
 					"expected", taskUUID, "got", usage.CompletionMarkerUUID, "turn", turn+1)
 			}
 		} else {
-			// 完了マーカー機能が無効の場合は、query が成功したら即座に終了する。
-			// これにより、元の runPrompt と同じ動作になる (1ターンで終了)。
+			// 完了マーカー機能が無効の場合は、query が成功したら終了する。
+			// ただし、issue #337: ctx がキャンセルされていて inner session が返信していない場合は
+			// interrupt notice を送信する必要があるため、ctx.Err() と usage.repliedTo() をチェックする。
+			if ctx.Err() != nil && !usage.repliedTo(msg.ID) {
+				// ctx がキャンセルされているが inner session は返信していない → interrupt notice を送信
+				// handleOne で処理するため ctx.Err() を返す
+				return ctx.Err()
+			}
+			// issue #395: result の後も claude が終わらず止めた場合、依頼主に知らせる
+			if usage.TerminatedAfterResult {
+				sendTerminatedNotice(ctx, client, journal, msg)
+			}
+			// 通常の成功終了
 			slog.Info("→ message processed", "msg_id", msg.ID, "from", msg.Sender)
 			return nil
 		}
