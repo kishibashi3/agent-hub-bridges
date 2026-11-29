@@ -204,7 +204,11 @@ func TestSupervisorLost_StartZeroRealSupervisorRunning(t *testing.T) {
 	dir := setDetachEnv(t)
 	gate := filepath.Join(t.TempDir(), "gate")
 	rec := startDetach(t, dir, "--", "while [ ! -e '"+gate+"' ]; do sleep 0.05; done")
-	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
+	t.Cleanup(func() {
+		_ = os.WriteFile(gate, nil, 0o600)
+		// プロセスが終了するまで待つ
+		waitDone(t, dir, rec)
+	})
 	rec.SupervisorStart = 0
 	if lost := supervisorLost(rec, time.Now()); lost != "" {
 		t.Errorf("real supervisor running: want running, got %q", lost)
