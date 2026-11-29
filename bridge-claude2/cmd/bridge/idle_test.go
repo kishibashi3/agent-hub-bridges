@@ -81,6 +81,18 @@ func TestResolveIdleTimeout(t *testing.T) {
 		}
 	})
 
+	t.Run("float value", func(t *testing.T) {
+		t.Setenv("IDLE_TIMEOUT_SECONDS", "60.5")
+		timeout, err := resolveIdleTimeout()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expected := time.Duration(60.5 * float64(time.Second))
+		if timeout != expected {
+			t.Fatalf("expected %v, got %v", expected, timeout)
+		}
+	})
+
 	t.Run("zero disables timeout", func(t *testing.T) {
 		t.Setenv("IDLE_TIMEOUT_SECONDS", "0")
 		timeout, err := resolveIdleTimeout()

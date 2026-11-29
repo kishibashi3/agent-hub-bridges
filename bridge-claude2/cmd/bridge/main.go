@@ -290,15 +290,12 @@ func parseConfig() (*config, error) {
 		return nil, err
 	}
 
-<<<<<<< HEAD
-=======
 	// detach retention days: AGENT_HUB_DETACH_RETENTION_DAYS env > 7 days (issue #424)
 	resolvedDetachRetentionDays, err := resolveDetachRetentionDays()
 	if err != nil {
 		return nil, err
 	}
 
->>>>>>> main
 	// journal dir: AGENT_HUB_JOURNAL_DIR env > ~/.agent-hub/journals (HOME がなければ起動エラー)
 	resolvedJournalDir, err := journalDir()
 	if err != nil {
@@ -335,30 +332,6 @@ func parseConfig() (*config, error) {
 	}
 
 	cfg := &config{
-<<<<<<< HEAD
-		Participant:       participantVal,
-		DisplayName:       resolvedDisplayName,
-		AgentHubURL:       url,
-		GitHubPAT:         pat,
-		Tenant:            resolvedTenant,
-		Workdir:           wd,
-		ClaudeCLI:         claudeCLI,
-		Model:             resolvedModel,
-		Mode:              *mode,
-		AddDirs:           normalizedAddDirs,
-		LogLevel:          *logLevel,
-		LogFile:           resolvedLogFile,
-		ReconnectBackoff:  *reconnectBackoff,
-		MaxRetries:        *maxRetries,
-		SubprocessTimeout: resolvedSubprocessTimeout,
-		MaxQueryRetries:   resolvedMaxQueryRetries,
-		ScannerBufferSize: resolvedScannerBufferSize,
-		JournalDir:        resolvedJournalDir,
-		ContextStage:      resolvedContextStage,
-		ThreadContext:     resolvedThreadContext,
-		ReapLeftovers:     resolvedReapLeftovers,
-		IdleTimeout:       resolvedIdleTimeout,
-=======
 		Participant:          participantVal,
 		DisplayName:          resolvedDisplayName,
 		AgentHubURL:          url,
@@ -382,7 +355,6 @@ func parseConfig() (*config, error) {
 		ReapLeftovers:        resolvedReapLeftovers,
 		IdleTimeout:          resolvedIdleTimeout,
 		DetachRetentionDays:  resolvedDetachRetentionDays,
->>>>>>> main
 	}
 	// issue #395: detach の記録は journal dir の下に participant (tenant) ごとに置く
 	cfg.DetachDir = filepath.Join(resolvedJournalDir, "detached", cfg.stateKey())
@@ -632,10 +604,7 @@ func main() {
 		"scanner_buffer_size", cfg.ScannerBufferSize,
 		"reap_leftovers", cfg.ReapLeftovers,
 		"idle_timeout_s", cfg.IdleTimeout.Seconds(),
-<<<<<<< HEAD
-=======
 		"detach_retention_days", cfg.DetachRetentionDays,
->>>>>>> main
 		"add_dirs_count", len(cfg.AddDirs),
 		"log_file", orDefault(cfg.LogFile, "(stderr only)"),
 	)
@@ -764,18 +733,6 @@ func resolveReapLeftovers(flagSet, flagVal bool) (bool, error) {
 // resolveIdleTimeout は IDLE_TIMEOUT_SECONDS env を解決する (issue #453)。
 // 優先順位: IDLE_TIMEOUT_SECONDS env > 900s (default = 15 分)
 // 0 はタイムアウト無効を意味する。
-func resolveIdleTimeout() (time.Duration, error) {
-	envVal := os.Getenv("IDLE_TIMEOUT_SECONDS")
-	if envVal == "" {
-		return 900 * time.Second, nil // デフォルト 15 分
-	}
-	var n int
-	if _, err := fmt.Sscan(envVal, &n); err != nil || n < 0 {
-		return 0, fmt.Errorf("IDLE_TIMEOUT_SECONDS %q: must be a non-negative integer", envVal)
-	}
-	return time.Duration(n) * time.Second, nil
-}
-
 // resolveDetachRetentionDays は AGENT_HUB_DETACH_RETENTION_DAYS env を解決する (issue #424)。
 // 優先順位: AGENT_HUB_DETACH_RETENTION_DAYS env > 7 (default)
 func resolveDetachRetentionDays() (int, error) {
