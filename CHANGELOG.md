@@ -34,7 +34,6 @@ fleet が稼働状況を監視して次の便が来たら再起動する前提�
 - `main_test.go`: `TestResolveIdleTimeout` 追加
 
 関連: #252（永続化タスクの完了マーカー機能）
-
 ## [0.3.6] — 2026-11-29
 
 ### Changed — agent-hub-sdk を最新版に更新 (issue #340)

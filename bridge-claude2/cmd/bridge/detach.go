@@ -75,6 +75,11 @@ var detachStartGrace = 30 * time.Second
 // detachLogTailBytes は便に載せる出力の末尾の上限。
 const detachLogTailBytes = 2000
 
+// detachRetentionDays は便を出し終わった (`.notified` がある) 処理のファイルを何日間
+// 保持するか (issue #424)。環境変数 AGENT_HUB_DETACH_RETENTION_DAYS で設定可能。
+// デフォルトは 7 日。
+const detachRetentionDaysDefault = 7
+
 // detachRecord は開始の記録。
 type detachRecord struct {
 	ID              string   `json:"id"`
@@ -385,6 +390,8 @@ func unmarkDetachNotified(dir, id string) {
 //
 // 印を付けた後、claude を起こす前に bridge がクラッシュ (SIGKILL・OOM 等) した場合は外す機会が
 // 無く、その便は出ない。出力と終了の記録は spool に残る。
+//
+// deliverDetachNotices は便の配信の他に、古い処理のファイルも掃除する (issue #424)。
 func deliverDetachNotices(
 	ctx context.Context,
 	cfg *config,
@@ -397,6 +404,9 @@ func deliverDetachNotices(
 	if cfg.DetachDir == "" {
 		return
 	}
+	// 古いファイルを掃除 (issue #424)
+	cleanupOldDetachFiles(cfg.DetachDir, time.Now(), cfg.DetachRetentionDays)
+
 	for _, n := range pendingDetachNotices(cfg.DetachDir, time.Now()) {
 		if ctx.Err() != nil {
 			return
@@ -655,6 +665,82 @@ const detachGuidance = "\n\n【ターンを越える処理 (issue #395)】この
 	"流してください。終わると (終了コードによらず) 終了コード・出力の末尾を載せた便がこのセッションに届くので、" +
 	"続きはそこで進めます。@scheduler で確認の便を予約する必要はありません。\n" +
 	"  \"$AGENT_HUB_BRIDGE_BIN\" detach -- '<command>'"
+
+// ──────────────────────────────────────────────────────────────────────── //
+// 古いファイルの掃除 (issue #424)                                           //
+// ──────────────────────────────────────────────────────────────────────── //
+
+// cleanupOldDetachFiles は `.notified` がある (便を出し終わった) 処理のうち、
+// 終了から retentionDays 日を過ぎたものの 4 ファイル (<id>.json, .log, .done.json, .notified)
+// を削除する (issue #424)。`.notified` が無い (便をまだ出していない) 処理のファイルは消さない。
+func cleanupOldDetachFiles(dir string, now time.Time, retentionDays int) {
+	if retentionDays <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("[detach] cleanup: read spool dir failed", "dir", dir, "err", err)
+		}
+		return
+	}
+	cutoff := now.Add(-time.Duration(retentionDays) * 24 * time.Hour)
+	var cleaned, failed int
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".done.json") {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".json")
+		// `.notified` が無ければスキップ (便をまだ出していない)
+		if !detachFileExists(filepath.Join(dir, id+".notified")) {
+			continue
+		}
+		// 終了時刻を `.done.json` から読む
+		var res detachResult
+		if err := readJSONFile(filepath.Join(dir, id+".done.json"), &res); err != nil {
+			// `.done.json` が無い場合は LOST の可能性があるが、`.notified` があるので便は出ている。
+			// 開始時刻から判定する。
+			var rec detachRecord
+			if err := readJSONFile(filepath.Join(dir, name), &rec); err != nil {
+				continue
+			}
+			started, err := time.Parse(time.RFC3339Nano, rec.StartedAt)
+			if err != nil || now.Sub(started) < time.Duration(retentionDays)*24*time.Hour {
+				continue
+			}
+		} else {
+			ended, err := time.Parse(time.RFC3339Nano, res.EndedAt)
+			if err != nil || ended.After(cutoff) {
+				continue
+			}
+		}
+		// 4 ファイルを削除
+		files := []string{
+			filepath.Join(dir, id+".json"),
+			filepath.Join(dir, id+".log"),
+			filepath.Join(dir, id+".done.json"),
+			filepath.Join(dir, id+".notified"),
+		}
+		cleanedOne := false
+		for _, f := range files {
+			if err := os.Remove(f); err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					slog.Warn("[detach] cleanup: failed to remove file", "file", f, "err", err)
+					failed++
+				}
+			} else {
+				cleanedOne = true
+			}
+		}
+		if cleanedOne {
+			cleaned++
+		}
+	}
+	if cleaned > 0 {
+		slog.Info("[detach] cleanup: removed old files", "cleaned", cleaned, "failed", failed, "retention_days", retentionDays)
+	}
+}
 
 // ──────────────────────────────────────────────────────────────────────── //
 // ファイル・/proc のユーティリティ                                          //
