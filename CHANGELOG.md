@@ -8,6 +8,31 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — bridge-codex2: detach spool・journal・codex-home を tenant で分離 (issue #436)
+
+bridge-codex2 の記録ファイル・ディレクトリ（journal / detach spool / codex-home）が
+tenant で分離されていなかった問題を修正。bridge-claude2 の実装に合わせて、tenant 指定時は
+`<tenant>__<user>` をキーとして使用するようにした。
+
+- **tenant 指定時のキー**: `<tenant>__<user>` を記録ファイル・ディレクトリ名に使用
+  （例: `kaz__bot.journal`, `~/.agent-hub/codex-home/kaz__bot/`）
+- **tenant 未指定時**: 従来どおり `<user>` のみを使用（後方互換性維持）
+- **旧ファイルからの自動移行**: tenant 指定時、起動時に旧名（`<user>` のみ）の記録があれば
+  新名（`<tenant>__<user>`）に自動移行し、旧ファイルは `.pre-tenant` として退避
+- **対象**: journal ファイル、detach spool ディレクトリ、codex-home ディレクトリの 3 箇所
+- **tenant validation**: パス区切り文字を含む tenant 名は起動時にエラー
+
+実装箇所:
+- `statefile.go`: 新規作成（stateKey(), validateTenantForFileName(), migrateStateFiles()）
+- `main.go`: tenant validation 追加、JournalDir フィールド追加、CodexHomeDir / DetachDir を
+  stateKey() ベースに変更、migrateStateFiles() 呼び出し追加
+- `journal.go`: newJournal() のコメント更新（key パラメータは user または tenant__user）
+- `worker.go`: loadCursor() / saveCursor() / newJournal() を cfg.stateKey() に変更
+- `*_test.go`: テストコードを cfg.stateKey() に統一
+- `statefile_test.go`: 新規作成（tenant 分離のテスト）
+
+関連: #430（レビューで指摘された Minor 1）、#288（claude2 の tenant 分離実装）
+
 ## [0.3.7] — 2026-11-29
 
 ### Added — bridge-claude2: warm idle タイムアウト（アイドル時の graceful shutdown）(issue #453)

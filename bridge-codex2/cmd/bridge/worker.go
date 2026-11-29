@@ -45,8 +45,8 @@ import (
 // cursor / journal / tracker / gap_tracker を outer loop をまたいで共有する。
 // codexRunner は hasSession 状態を持つため reconnect をまたいで単一インスタンスを共有する。
 func runWorker(ctx context.Context, cfg *config) {
-	cursor := loadCursor(cfg.User)
-	journal := newJournal(cfg.User)
+	cursor := loadCursor(cfg.stateKey())
+	journal := newJournal(cfg.stateKey())
 	tracker := &activityTracker{}
 	gapTracker := &messageGapTracker{}
 	runner := newCodexRunner(cfg)
@@ -244,7 +244,7 @@ func runHubSession(
 			}
 
 			cursor = cursor.advance(msg)
-			saveCursor(cfg.User, cursor)
+			saveCursor(cfg.stateKey(), cursor)
 		}
 
 		// push を受信すれば即時ループ、なければ PollInterval 待機 (issue #198)
@@ -360,7 +360,7 @@ func startupCatchup(
 		}
 
 		cursor = cursor.advance(msg)
-		saveCursor(cfg.User, cursor)
+		saveCursor(cfg.stateKey(), cursor)
 	}
 
 	return cursor, nil
@@ -638,7 +638,7 @@ func runGracefulDrain(
 			slog.Error("[drain] handleOne error", "msg_id", msg.ID, "err", err)
 		}
 		cursor = cursor.advance(msg)
-		saveCursor(cfg.User, cursor)
+		saveCursor(cfg.stateKey(), cursor)
 	}
 	slog.Info("[drain] graceful drain completed")
 }

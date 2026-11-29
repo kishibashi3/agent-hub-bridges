@@ -68,7 +68,7 @@ func TestRunHubSession_ShutdownLeavesRestUnread(t *testing.T) {
 			go func() {
 				defer close(done)
 				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), cursorPos{},
-					&activityTracker{}, &messageGapTracker{}, newJournal(cfg.User))
+					&activityTracker{}, &messageGapTracker{}, newJournal(cfg.stateKey()))
 			}()
 
 			deadline := time.Now().Add(5 * time.Second)

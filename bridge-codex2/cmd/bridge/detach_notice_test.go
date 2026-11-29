@@ -67,7 +67,7 @@ func detachTestEnv(t *testing.T, codexScript, detachDir string) (*agenthub.Clien
 	if err := client.Initialize(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	return client, cfg, newCodexRunner(cfg), hub, newJournal(cfg.User)
+	return client, cfg, newCodexRunner(cfg), hub, newJournal(cfg.stateKey())
 }
 
 // writePromptRecordingCodex は stdin の prompt を promptLog に、env を envLog に書き、tail を実行する fake codex。

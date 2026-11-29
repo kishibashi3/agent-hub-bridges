@@ -98,6 +98,7 @@ type config struct {
 	LogLevel     string
 	LogFile      string // ログファイルパス ("" = stderr のみ)
 	CodexHomeDir string // 永続 CODEX_HOME ディレクトリ
+	JournalDir   string // journal ファイルの保存先ディレクトリ (issue #436)
 	// PollInterval は get_messages のポーリング間隔。
 	PollInterval time.Duration
 	// ReconnectBackoff は MCP セッション再接続待機時間。
@@ -285,12 +286,30 @@ func parseConfig() (*config, error) {
 		return nil, err
 	}
 
+	// tenant は記録ファイル・ディレクトリ名に入るため、パス区切りを含む値は受け付けない (issue #436)
+	resolvedTenant := tenantValue(*tenant)
+	if err := validateTenantForFileName(resolvedTenant); err != nil {
+		return nil, err
+	}
+
+	// stateKey を計算 (issue #436: tenant 指定時は tenant__user)
+	stateKey := participantVal
+	if resolvedTenant != "" {
+		stateKey = resolvedTenant + stateKeySep + participantVal
+	}
+
+	// codex-home dir: tenant 指定時は <tenant>__<user> (issue #436)
+	codexHomeDir = filepath.Join(filepath.Dir(codexHomeDir), stateKey)
+
+	// journal dir を取得 (DetachDir の計算と migrateStateFiles に必要、issue #436)
+	journalDir := filepath.Dir(newJournal(stateKey).path)
+
 	return &config{
 		User:              participantVal,
 		DisplayName:       resolvedDisplayName,
 		AgentHubURL:       url,
 		GitHubPAT:         pat,
-		Tenant:            tenantValue(*tenant),
+		Tenant:            resolvedTenant,
 		Workdir:           wd,
 		CodexCLI:          codexCLI,
 		Model:             resolvedModel,
@@ -299,6 +318,7 @@ func parseConfig() (*config, error) {
 		LogLevel:          *logLevel,
 		LogFile:           resolvedLogFile,
 		CodexHomeDir:      codexHomeDir,
+		JournalDir:        journalDir,
 		PollInterval:      *pollInterval,
 		ReconnectBackoff:  *reconnectBackoff,
 		MaxRetries:        *maxRetries,
@@ -307,8 +327,8 @@ func parseConfig() (*config, error) {
 		ReapLeftovers:     resolvedReapLeftovers,
 		ContextStage:      resolvedContextStage,
 		ThreadContext:     resolvedThreadContext,
-		// issue #397: detach の記録は journal と同じ dir の下に、journal と同じく user ごとに置く
-		DetachDir: filepath.Join(filepath.Dir(newJournal(participantVal).path), "detached", participantVal),
+		// issue #436: detach の記録は journal と同じ dir の下に、tenant ごとに置く (stateKey で分ける)
+		DetachDir: filepath.Join(journalDir, "detached", stateKey),
 	}, nil
 }
 
@@ -592,6 +612,9 @@ func main() {
 		"log_file", orDefault(cfg.LogFile, "(stderr only)"),
 	)
 	logContextStage(cfg.ContextStage, cfg.ThreadContext)
+
+	// 旧名 (user のみ) の記録ファイル・ディレクトリを tenant 付きの名前へ移す (issue #436)
+	migrateStateFiles(cfg)
 
 	// CODEX_HOME セットアップ (config.toml + auth.json symlink)
 	if err := setupCodexHome(cfg); err != nil {

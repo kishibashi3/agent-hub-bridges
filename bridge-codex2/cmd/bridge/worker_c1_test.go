@@ -83,7 +83,7 @@ func (e *c1Env) run(t *testing.T, until func() bool) {
 	go func() {
 		defer close(done)
 		_, _, _ = runHubSession(ctx, e.cfg, newCodexRunner(e.cfg), cursorPos{},
-			&activityTracker{}, &messageGapTracker{}, newJournal(e.cfg.User))
+			&activityTracker{}, &messageGapTracker{}, newJournal(e.cfg.stateKey()))
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for !until() && time.Now().Before(deadline) {
