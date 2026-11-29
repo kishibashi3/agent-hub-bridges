@@ -388,11 +388,17 @@ func TestSupervisorLost_StartZeroRealSupervisorRunning(t *testing.T) {
 	dir := setDetachEnv(t)
 	gate := filepath.Join(t.TempDir(), "gate")
 	rec := startDetach(t, dir, "--", "while [ ! -e '"+gate+"' ]; do sleep 0.05; done")
-	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
+
 	rec.SupervisorStart = 0
 	if lost := supervisorLost(rec, time.Now()); lost != "" {
 		t.Errorf("real supervisor running: want running, got %q", lost)
 	}
+
+	// 見届け役を終了させる
+	_ = os.WriteFile(gate, nil, 0o600)
+
+	// 見届け役が終わるのを待つ
+	waitDone(t, dir, rec)
 }
 
 // 見届け役だけが消えて処理が残っているときは、そのことと pgid の確かめ方を便に書く。
