@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"testing"
 )
@@ -224,4 +225,20 @@ func TestExtractCompletionUUID(t *testing.T) {
 			}
 		})
 	}
+}
+
+// mockRunner は runPersistentTask のテスト用モック runner。
+type mockRunner struct {
+	// queryFunc は query メソッドの動作をカスタマイズする関数。
+	queryFunc func(ctx context.Context, prompt, sessionID string, tracker *activityTracker) (queryUsage, error)
+	// queryCalls は query が呼ばれた回数。
+	queryCalls int
+}
+
+func (m *mockRunner) query(ctx context.Context, prompt, sessionID string, tracker *activityTracker) (queryUsage, error) {
+	m.queryCalls++
+	if m.queryFunc != nil {
+		return m.queryFunc(ctx, prompt, sessionID, tracker)
+	}
+	return queryUsage{}, nil
 }
