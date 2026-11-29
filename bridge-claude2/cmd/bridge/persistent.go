@@ -281,14 +281,6 @@ func runPersistentTask(
 						"turn", turn+1,
 						"elapsed_s", fmt.Sprintf("%.0f", time.Since(deadline.Add(-timeBudget)).Seconds()),
 					)
-					// 完了通知を送信
-					completionMsg := fmt.Sprintf(
-						"[永続化タスク完了] タスクが正常に完了しました。\n"+
-							"- task_uuid: %s\n"+
-							"- ターン数: %d",
-						taskUUID, turn+1,
-					)
-					_ = journalledSend(ctx, client, journal, msg.Sender, completionMsg, msg.ID)
 					return nil
 				}
 				// UUID が一致しない場合は警告
