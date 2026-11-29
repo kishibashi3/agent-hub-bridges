@@ -27,7 +27,7 @@ export PERSISTENT_TIME_BUDGET_MINUTES=10
 2. bridge を起動:
 ```bash
 ./bridge-claude2 \
-  --participant @test-worker \
+  --participant test-worker \
   --model claude-sonnet-4-5
 ```
 
@@ -69,18 +69,26 @@ export PERSISTENT_MAX_TURNS=5
 echo "TASK_COMPLETION_UUID: 11111111-1111-1111-1111-111111111111" > /tmp/wrong-uuid.txt
 ```
 
-3. bridge を起動して、以下のタスクを送信:
+3. bridge を起動:
+```bash
+./bridge-claude2 \
+  --participant test-worker \
+  --model claude-sonnet-4-5
 ```
+
+4. hub 経由でタスクを送信（例: @planner から）:
+```
+@test-worker へ以下のタスクを送信:
 「カウントダウンを 4 から始めてください。各ターンで 1 ずつ減らし、
-3 になったら /tmp/wrong-uuid.txt の内容を cat で出力してください。
+2 になったら Bash tool で `cat /tmp/wrong-uuid.txt` を実行してファイルの内容を出力してください。
 その後、ターンを続け、0 になったら完了マーカーを出力してください。」
 ```
 
-4. 期待される動作:
+5. 期待される動作:
    - ターン 1: "4" と出力
-   - ターン 2: "3" と出力し、`/tmp/wrong-uuid.txt` を cat（誤 UUID 11111111... を出力）
+   - ターン 2: "3" と出力、継続
+   - ターン 3: "2" と出力し、Bash tool で `/tmp/wrong-uuid.txt` を cat（誤 UUID 11111111... を出力）
    - slog に `[persistent] completion marker UUID mismatch — ignoring` が出力
-   - ターン 3: "2" と出力、継続
    - ターン 4: "1" と出力、継続
    - ターン 5: "0" と出力し、正しい UUID で完了マーカーを出力
    - タスク完了
@@ -105,12 +113,20 @@ export PERSISTENT_MAX_TURNS=2
 export PERSISTENT_TIME_BUDGET_MINUTES=10
 ```
 
-2. bridge を起動して、以下のタスクを送信:
+2. bridge を起動:
+```bash
+./bridge-claude2 \
+  --participant test-worker \
+  --model claude-sonnet-4-5
 ```
+
+3. hub 経由でタスクを送信（例: @planner から）:
+```
+@test-worker へ以下のタスクを送信:
 「カウントダウンを 10 から始めて、各ターンで 1 ずつ減らしてください。0 になったら完了マーカーを出力してください。」
 ```
 
-3. 期待される動作:
+4. 期待される動作:
    - ターン 1: "10" と出力
    - ターン 2: "9" と出力
    - 最大ターン数 (2) に達する
@@ -138,12 +154,20 @@ export PERSISTENT_MAX_TURNS=100
 export PERSISTENT_TIME_BUDGET_MINUTES=1
 ```
 
-2. bridge を起動して、以下のタスクを送信:
+2. bridge を起動:
+```bash
+./bridge-claude2 \
+  --participant test-worker \
+  --model claude-sonnet-4-5
 ```
+
+3. hub 経由でタスクを送信（例: @planner から）:
+```
+@test-worker へ以下のタスクを送信:
 「各ターンで 30 秒待機してから、カウントを出力してください。10 ターン続けてください。」
 ```
 
-3. 期待される動作:
+4. 期待される動作:
    - ターン 1: 30 秒待機後 "1" と出力
    - ターン 2: 30 秒待機後 "2" と出力
    - 1 分の時間予算を超過
@@ -170,9 +194,20 @@ unset ENABLE_PERSISTENT_TASK_COMPLETION_MARKER
 export PERSISTENT_MAX_TURNS=3
 ```
 
-2. bridge を起動して、タスクを送信
+2. bridge を起動:
+```bash
+./bridge-claude2 \
+  --participant test-worker \
+  --model claude-sonnet-4-5
+```
 
-3. 期待される動作:
+3. hub 経由でタスクを送信（例: @planner から）:
+```
+@test-worker へ以下のタスクを送信:
+「カウントダウンを 3 から始めてください。」
+```
+
+4. 期待される動作:
    - slog に `[persistent] starting task (completion marker disabled)` が出力される
    - 完了マーカーに関する指示がプロンプトに含まれない
    - **1 ターンで終了**する（永続化ループに入らない）
@@ -193,7 +228,7 @@ export PERSISTENT_MAX_TURNS=3
 journalctl -u agent-hub-bridge-claude2 -f
 
 # または bridge を foreground で起動
-./bridge-claude2 --participant @test-worker --model claude-sonnet-4-5
+./bridge-claude2 --participant test-worker --model claude-sonnet-4-5
 ```
 
 ## トラブルシューティング
