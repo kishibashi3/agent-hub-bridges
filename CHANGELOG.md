@@ -8,6 +8,31 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Added — bridge-claude2: warm idle タイムアウト（アイドル時の graceful shutdown）(issue #453)
+
+メッセージ処理がないまま一定時間経過したら自動的に graceful shutdown する機能を追加。
+fleet が稼働状況を監視して次の便が来たら再起動する前提で、使われていない bridge プロセスを
+長時間維持しないための warm idle 戦略。
+
+- **デフォルト 900 秒（15 分）のアイドルタイムアウト**: メッセージ処理が 15 分間ない場合、
+  graceful shutdown する（exit code 0）。
+- **環境変数 `IDLE_TIMEOUT_SECONDS` で設定可能**: 0 で無効化、正の数値で秒数指定。
+  負の値はエラー。
+- **メッセージ処理時にタイマーをリセット**: startup catchup / 通常メッセージ処理 / 
+  limit resume のいずれかでメッセージを処理したら idle タイマーをリセット。
+- **graceful shutdown**: idle timeout 時は `runGracefulDrain()` を呼び出して
+  compact → 未処理メッセージ確認 → exit (issue #178 と同じ終了パス)。
+- **完了マーカー機能（issue #252）と共存**: idle timeout は永続化タスクの完了マーカー機能と
+  独立して動作する。永続化タスクで複数ターン処理中でも、ターン間の待機時間が idle timeout を
+  超えたら終了する。
+
+実装箇所:
+- `main.go`: `Config.IdleTimeout` フィールド追加、`resolveIdleTimeout()` 実装
+- `worker.go`: `runHubSession` に idle timer 追加、SSE ループに idle timeout ケース追加
+- `main_test.go`: `TestResolveIdleTimeout` 追加
+
+関連: #252（永続化タスクの完了マーカー機能）
+
 ## [0.3.6] — 2026-11-29
 
 ### Changed — agent-hub-sdk を最新版に更新 (issue #340)
