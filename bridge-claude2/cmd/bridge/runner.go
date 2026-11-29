@@ -262,6 +262,10 @@ type claudeRunner struct {
 	// innerHandled は内側 Claude セッションが先回りで返信/既読化した inbound ID 集合 (issue #264)。
 	// nil = guard なし (テスト)。reconnect をまたいで共有する。
 	innerHandled *innerHandledSet
+	// lastUsedModel は前回の query で実際に使われたモデル名 (issue #463)。
+	// 初回は "" で、query 実行後に stream-json から取得したモデル名が入る。
+	// footer 生成時に cfg.Model よりこちらを優先することで、実際のモデル名を反映する。
+	lastUsedModel string
 }
 
 // newClaudeRunner は claudeRunner を生成する。
@@ -375,6 +379,10 @@ func (r *claudeRunner) query(ctx context.Context, prompt, sessionID string, trac
 			resultErr = fmt.Errorf("%w (subprocess exit: %v)", resultErr, waitErr)
 		}
 		usage.IsError = true
+	}
+	// issue #463: 実際に使われたモデル名を保存し、次回以降の footer 生成で使う
+	if usage.Model != "" {
+		r.lastUsedModel = usage.Model
 	}
 	return usage, resultErr
 }
