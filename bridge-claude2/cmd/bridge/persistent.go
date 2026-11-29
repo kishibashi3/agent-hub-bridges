@@ -105,6 +105,12 @@ func extractCompletionUUID(output string) string {
 	return candidateUUID
 }
 
+// queryRunner は claude に query を送信するインターフェース。
+// テスト時にモック可能にするために定義。
+type queryRunner interface {
+	query(ctx context.Context, prompt, sessionID string, tracker *activityTracker) (queryUsage, error)
+}
+
 // runPersistentTask は永続化タスクを実行する。
 // 完了マーカーが検出されるまで、または歯止め (50ターン / 60分) に当たるまで、
 // claude に prompt を繰り返し送信する。
@@ -113,7 +119,7 @@ func extractCompletionUUID(output string) string {
 func runPersistentTask(
 	ctx context.Context,
 	client *agenthub.Client,
-	runner *claudeRunner,
+	runner queryRunner,
 	msg agenthub.Message,
 	initialPrompt string,
 	cfg *config,

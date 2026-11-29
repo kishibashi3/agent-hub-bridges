@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
+	"time"
+
+	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
 )
 
 func TestEnableCompletionMarker(t *testing.T) {
@@ -241,4 +245,196 @@ func (m *mockRunner) query(ctx context.Context, prompt, sessionID string, tracke
 		return m.queryFunc(ctx, prompt, sessionID, tracker)
 	}
 	return queryUsage{}, nil
+}
+
+// TestRunPersistentTask_ContinuationPromptContainsInitial は、
+// 継続プロンプトに元のタスク内容（initialPrompt）が含まれることを確認する。
+// (issue #252 Phase 2 テスト結果: UUID mismatch 後の再出力を可能にするための回帰テスト)
+func TestRunPersistentTask_ContinuationPromptContainsInitial(t *testing.T) {
+	tests := []struct {
+		name          string
+		markerEnabled bool
+		maxTurns      int
+	}{
+		{
+			name:          "with completion marker enabled",
+			markerEnabled: true,
+			maxTurns:      3,
+		},
+		{
+			name:          "with completion marker disabled",
+			markerEnabled: false,
+			maxTurns:      3,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// 環境変数を設定
+			old := os.Getenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
+			defer func() {
+				if old != "" {
+					os.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", old)
+				} else {
+					os.Unsetenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
+				}
+			}()
+			if tt.markerEnabled {
+				os.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "true")
+			} else {
+				os.Unsetenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
+			}
+
+			// persistentMaxTurns を一時的に変更
+			oldMaxTurns := persistentMaxTurns
+			persistentMaxTurns = tt.maxTurns
+			defer func() { persistentMaxTurns = oldMaxTurns }()
+
+			// persistentTimeBudget を短く設定
+			oldTimeBudget := persistentTimeBudget
+			persistentTimeBudget = 1 * time.Hour // 十分長く設定してタイムアウトしないようにする
+			defer func() { persistentTimeBudget = oldTimeBudget }()
+
+			ctx := context.Background()
+			initialPrompt := "Test initial task prompt"
+
+			// 一時ディレクトリを作成
+			tmpDir := t.TempDir()
+			journal := newJournal(tmpDir, "test")
+
+			// query が呼ばれた際のプロンプトを記録
+			// 最後のターンで完了マーカーを返してエスカレーションを防ぐ
+			var prompts []string
+			var taskUUID string
+			mock := &mockRunner{
+				queryFunc: func(ctx context.Context, prompt, sessionID string, tracker *activityTracker) (queryUsage, error) {
+					prompts = append(prompts, prompt)
+					// 初回ターンで UUID を抽出
+					if taskUUID == "" && tt.markerEnabled {
+						// prompt から UUID を抽出（TASK_COMPLETION_UUID: <uuid> の形式）
+						taskUUID = extractCompletionUUID(prompt)
+					}
+					// 最後のターンで完了マーカーを返す
+					if len(prompts) == tt.maxTurns {
+						return queryUsage{CompletionMarkerUUID: taskUUID}, nil
+					}
+					return queryUsage{}, nil
+				},
+			}
+
+			// runPersistentTask を呼び出し
+			// (client は nil なので完了通知送信時にパニックする)
+			msg := agenthub.Message{ID: "test-msg", Sender: "test-sender"}
+
+			// パニックをキャッチ（client=nil による完了通知送信の失敗を無視）
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						// パニックを無視（client=nil による SendMessage の失敗）
+					}
+				}()
+				_ = runPersistentTask(ctx, nil, mock, msg, initialPrompt, &config{}, &activityTracker{}, journal)
+			}()
+
+			// 検証: 呼ばれた回数が期待通りか
+			if len(prompts) != tt.maxTurns {
+				t.Fatalf("expected %d prompts, got %d", tt.maxTurns, len(prompts))
+			}
+
+			// 検証: 2ターン目以降のプロンプトに initialPrompt が含まれているか
+			for i := 1; i < len(prompts); i++ {
+				if !containsString(prompts[i], initialPrompt) {
+					t.Errorf("continuation prompt at turn %d does not contain initial prompt\n"+
+						"initial: %q\n"+
+						"prompt: %q",
+						i+1, initialPrompt, prompts[i])
+				}
+			}
+
+			// 検証: 継続プロンプトの形式が期待通りか
+			for i := 1; i < len(prompts); i++ {
+				expectedPrefix := fmt.Sprintf("【継続ターン %d / %d】", i+1, tt.maxTurns)
+				if !containsString(prompts[i], expectedPrefix) {
+					t.Errorf("continuation prompt at turn %d does not contain expected prefix %q\n"+
+						"prompt: %q",
+						i+1, expectedPrefix, prompts[i])
+				}
+			}
+		})
+	}
+}
+
+// TestRunPersistentTask_DisabledMarkerStillRuns は、
+// 完了マーカー機能が無効でも runPersistentTask が最大ターンまで実行されることを確認する。
+// (issue #252 Phase 2 テスト結果: flag 無効時の動作の回帰テスト)
+func TestRunPersistentTask_DisabledMarkerStillRuns(t *testing.T) {
+	// 環境変数を無効に設定
+	old := os.Getenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
+	defer func() {
+		if old != "" {
+			os.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", old)
+		} else {
+			os.Unsetenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
+		}
+	}()
+	os.Unsetenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER")
+
+	// persistentMaxTurns を一時的に変更
+	maxTurns := 5
+	oldMaxTurns := persistentMaxTurns
+	persistentMaxTurns = maxTurns
+	defer func() { persistentMaxTurns = oldMaxTurns }()
+
+	// persistentTimeBudget を短く設定
+	oldTimeBudget := persistentTimeBudget
+	persistentTimeBudget = 1 * time.Hour
+	defer func() { persistentTimeBudget = oldTimeBudget }()
+
+	ctx := context.Background()
+	initialPrompt := "Test task for disabled marker"
+
+	// 一時ディレクトリを作成
+	tmpDir := t.TempDir()
+	journal := newJournal(tmpDir, "test")
+
+	var queryCalls int
+	mock := &mockRunner{
+		queryFunc: func(ctx context.Context, prompt, sessionID string, tracker *activityTracker) (queryUsage, error) {
+			queryCalls++
+			return queryUsage{}, nil
+		},
+	}
+
+	msg := agenthub.Message{ID: "test-msg", Sender: "test-sender"}
+
+	// runPersistentTask は client=nil のためエスカレーション時にパニックする
+	// パニックをキャッチして、query が呼ばれた回数を確認する
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				// パニックを無視（エスカレーション時の nil client によるもの）
+			}
+		}()
+		_ = runPersistentTask(ctx, nil, mock, msg, initialPrompt, &config{}, &activityTracker{}, journal)
+	}()
+
+	// 検証: 最大ターン数分 query が呼ばれたか
+	if queryCalls != maxTurns {
+		t.Errorf("expected %d query calls, got %d", maxTurns, queryCalls)
+	}
+}
+
+// containsString は s に substr が含まれているか確認する。
+func containsString(s, substr string) bool {
+	return len(substr) > 0 && len(s) >= len(substr) &&
+		(s == substr || len(s) > len(substr) && contains(s, substr))
+}
+
+func contains(s, substr string) bool {
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if s[i:i+len(substr)] == substr {
+			return true
+		}
+	}
+	return false
 }
