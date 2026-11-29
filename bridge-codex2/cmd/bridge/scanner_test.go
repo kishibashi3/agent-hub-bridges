@@ -28,10 +28,21 @@ func scanAll(t *testing.T, input string, maxLine int) []string {
 func TestStreamScanner_SkipsOversizeLine(t *testing.T) {
 	big := `{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"` + strings.Repeat("x", 1000) + `"}}`
 	input := `{"type":"turn.started"}` + "\n" + big + "\n" + `{"type":"turn.completed"}` + "\n"
-	got := scanAll(t, input, 256)
+	scanner := newStreamScanner(strings.NewReader(input), 256)
+	var got []string
+	for scanner.Scan() {
+		got = append(got, scanner.Text())
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("scanner.Err() = %v, want nil", err)
+	}
 	want := []string{`{"type":"turn.started"}`, `{"type":"turn.completed"}`}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("tokens = %q, want %q", got, want)
+	}
+	// issue #433: 読み捨てた行数を返す
+	if skipped := scanner.SkippedLines(); skipped != 1 {
+		t.Errorf("SkippedLines() = %d, want 1", skipped)
 	}
 }
 
