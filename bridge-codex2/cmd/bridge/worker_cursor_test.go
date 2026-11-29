@@ -217,7 +217,7 @@ func TestRunHubSession_SameMillisecondAllDispatched(t *testing.T) {
 			go func() {
 				defer close(done)
 				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), cursorPos{},
-					&activityTracker{}, &messageGapTracker{}, newJournal(cfg.User))
+					&activityTracker{}, &messageGapTracker{}, newJournal(cfg.stateKey()))
 			}()
 
 			// cancelAfter 件の dispatch を待ってから cancel する。skip されて届かない場合も

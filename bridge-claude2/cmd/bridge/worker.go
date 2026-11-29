@@ -334,6 +334,10 @@ func runHubSession(
 			// issue #369: 先頭 (limit に当たった便) は MarkAsRead 済みなので markedRead で渡す。
 			cursor = processMessages(ctx, cfg, client, runner, router, cursor,
 				tracker, gapTracker, journal, sleeper, deferred, markedRead, "[limit-resume]")
+			// issue #453: limit resume でメッセージを処理したため idle タイマーをリセット
+			if len(deferred) > 0 {
+				resetIdleTimer(idleTimer, cfg.IdleTimeout)
+			}
 			// issue #271: 処理し終えたら deferred の記録を消す。SIGTERM で中断された場合は
 			// 残りが未処理のまま流れているので、次回起動時の WARN のために残す。
 			if ctx.Err() == nil {

@@ -42,8 +42,8 @@ type Journal struct {
 	path string
 }
 
-// newJournal は指定 user の Journal を生成する。
-func newJournal(user string) *Journal {
+// newJournal は指定 key (user または tenant__user) の Journal を生成する (issue #436)。
+func newJournal(key string) *Journal {
 	dir := os.Getenv(journalDirEnv)
 	if dir == "" {
 		home, err := os.UserHomeDir()
@@ -52,7 +52,7 @@ func newJournal(user string) *Journal {
 		}
 		dir = filepath.Join(home, ".agent-hub", "journals")
 	}
-	return &Journal{path: filepath.Join(dir, user+".journal")}
+	return &Journal{path: filepath.Join(dir, key+".journal")}
 }
 
 // makeEntry は新規 journalEntry を生成する (書き込みは行わない)。

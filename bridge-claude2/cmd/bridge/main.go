@@ -733,18 +733,6 @@ func resolveReapLeftovers(flagSet, flagVal bool) (bool, error) {
 // resolveIdleTimeout は IDLE_TIMEOUT_SECONDS env を解決する (issue #453)。
 // 優先順位: IDLE_TIMEOUT_SECONDS env > 900s (default = 15 分)
 // 0 はタイムアウト無効を意味する。
-func resolveIdleTimeout() (time.Duration, error) {
-	envVal := os.Getenv("IDLE_TIMEOUT_SECONDS")
-	if envVal == "" {
-		return 900 * time.Second, nil // デフォルト 15 分
-	}
-	var n int
-	if _, err := fmt.Sscan(envVal, &n); err != nil || n < 0 {
-		return 0, fmt.Errorf("IDLE_TIMEOUT_SECONDS %q: must be a non-negative integer", envVal)
-	}
-	return time.Duration(n) * time.Second, nil
-}
-
 // resolveDetachRetentionDays は AGENT_HUB_DETACH_RETENTION_DAYS env を解決する (issue #424)。
 // 優先順位: AGENT_HUB_DETACH_RETENTION_DAYS env > 7 (default)
 func resolveDetachRetentionDays() (int, error) {
@@ -813,4 +801,22 @@ func parseByteSize(s string) (int, error) {
 		return 0, fmt.Errorf("cannot parse number %q: %w", numStr, err)
 	}
 	return n * multiplier, nil
+}
+
+// resolveIdleTimeout は IDLE_TIMEOUT_SECONDS env を解決する (issue #453)。
+// 優先順位: IDLE_TIMEOUT_SECONDS env > 900s (default)
+// 0 はタイムアウト無効を意味する。負の値はエラー。
+func resolveIdleTimeout() (time.Duration, error) {
+	envVal := os.Getenv("IDLE_TIMEOUT_SECONDS")
+	if envVal == "" {
+		return 900 * time.Second, nil
+	}
+	var n float64
+	if _, err := fmt.Sscan(envVal, &n); err != nil {
+		return 0, fmt.Errorf("IDLE_TIMEOUT_SECONDS %q: must be a non-negative number", envVal)
+	}
+	if n < 0 {
+		return 0, fmt.Errorf("IDLE_TIMEOUT_SECONDS %q: must be non-negative", envVal)
+	}
+	return time.Duration(n * float64(time.Second)), nil
 }
