@@ -165,16 +165,20 @@ func runPersistentTask(
 	for turn := 0; turn < persistentMaxTurns && time.Now().Before(deadline); turn++ {
 		if turn > 0 {
 			// 2回目以降は継続プロンプト
+			// issue #252 (Phase 2 テスト結果): 元のタスク内容を含めて、UUID mismatch 後の再出力を可能にする
 			if markerEnabled {
 				// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式
 				prompt = fmt.Sprintf(
-					"作業を続けてください。終わったら以下のマーカーを出力してください:\n%s\n"+
-						"ターン: %d / %d",
-					marker, turn+1, persistentMaxTurns)
+					"【継続ターン %d / %d】\n\n"+
+						"元のタスク:\n%s\n\n"+
+						"作業を続けてください。終わったら必ず以下のマーカーを出力してください:\n%s",
+					turn+1, persistentMaxTurns, initialPrompt, marker)
 			} else {
 				prompt = fmt.Sprintf(
-					"作業を続けてください。ターン: %d / %d",
-					turn+1, persistentMaxTurns)
+					"【継続ターン %d / %d】\n\n"+
+						"元のタスク:\n%s\n\n"+
+						"作業を続けてください。",
+					turn+1, persistentMaxTurns, initialPrompt)
 			}
 		}
 

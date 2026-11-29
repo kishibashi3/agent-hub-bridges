@@ -555,11 +555,8 @@ func handleOne(
 	}
 	prompt := formatPrompt("@"+cfg.Participant, msg, cfg.GitHubFooter, threadCtx, time.Now())
 
-	// issue #252 (#446): 完了マーカー機能が有効なら永続化タスクモードで実行
-	if enableCompletionMarker() {
-		return runPersistentTask(ctx, client, runner, msg, prompt, cfg, tracker, journal)
-	}
-	return runPrompt(ctx, client, runner, msg, prompt, cfg, tracker, journal)
+	// issue #252 (#446): 永続化タスクモードで実行（完了マーカー機能の有効/無効は runPersistentTask 内で制御）
+	return runPersistentTask(ctx, client, runner, msg, prompt, cfg, tracker, journal)
 }
 
 // runPrompt は prompt を claude に流し、失敗時のリトライ・依頼主への通知までを行う。
