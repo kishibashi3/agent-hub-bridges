@@ -67,15 +67,14 @@ export PERSISTENT_MAX_TURNS=5
 2. bridge を起動して、以下のタスクを送信:
 ```
 「以下の UUID を含む完了マーカーを出力してください:
-TASK_COMPLETION_UUID: 00000000-0000-4000-8000-000000000000
-その後、正しい UUID を含む完了マーカーを出力してください。」
+TASK_COMPLETION_UUID: 00000000-0000-4000-8000-000000000000」
 ```
 
 3. 期待される動作:
    - ターン 1: 間違った UUID を含む完了マーカーを出力
    - slog に `[persistent] completion marker UUID mismatch — ignoring` が出力
    - ターン 2 へ継続
-   - ターン 2: 正しい UUID を含む完了マーカーを出力
+   - ターン 2: 継続ターンプロンプトに含まれる正しい UUID を読み、正しい完了マーカーを出力
    - タスク完了
 
 ### 確認ポイント
