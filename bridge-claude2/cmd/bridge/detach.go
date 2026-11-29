@@ -444,11 +444,14 @@ func deliverDetachNotice(
 		"exit_code", resultField(n), "lost", n.Lost)
 	origin := fetchDetachOrigin(ctx, client, n.Record.CausedBy, cfg.ContextStage, cfg.ThreadContext)
 	interrupted, err := runPromptReport(ctx, client, runner, msg,
-		formatDetachPrompt("@"+cfg.Participant, n, origin, now, cfg.GitHubFooter), cfg, tracker, journal)
+		formatDetachPrompt("@"+cfg.Participant, n, origin, now, cfg.GitHubFooter, cfg.DetachDir), cfg, tracker, journal,
+		func() {
+			// issue #437: 中断通知の送信前に印を外す (SIGKILL までの 5 秒を稼ぐ)
+			unmarkDetachNotified(cfg.DetachDir, id)
+		}, true)
 	if interrupted {
 		// 停止で返信なしに中断された。依頼主には中断通知が出ている。結果はまだ届いていないので
-		// 印を外し、次の起動で出し直す (#422)。
-		unmarkDetachNotified(cfg.DetachDir, id)
+		// 印は既に外れており、次の起動で出し直される (#422, #437)。
 		slog.Info("[detach] notice interrupted by shutdown — will retry after restart", "id", id)
 		return
 	}
@@ -490,8 +493,8 @@ func (n detachNotice) noticeMessageID() string {
 	return "detach-" + n.Record.ID
 }
 
-// body は便の本文 (処理の結果)。
-func (n detachNotice) body(now time.Time) string {
+// body は便の本文 (処理の結果)。detachDir は spool の位置 (issue #437)。
+func (n detachNotice) body(now time.Time, detachDir string) string {
 	r := n.Record
 	var b strings.Builder
 	fmt.Fprintf(&b, "detach id: %s\n", r.ID)
@@ -528,8 +531,10 @@ func (n detachNotice) body(now time.Time) string {
 	if started, err := time.Parse(time.RFC3339Nano, r.StartedAt); err == nil {
 		fmt.Fprintf(&b, "elapsed: %s\n", ended.Sub(started).Round(time.Second))
 	}
-	fmt.Fprintf(&b, "output: %s\n", r.LogPath)
-	if tail := readTail(r.LogPath, detachLogTailBytes); tail != "" {
+	// issue #437: 出力の読み出し先を記録の LogPath ではなく detachDir から構築する
+	logPath := filepath.Join(detachDir, r.ID+".log")
+	fmt.Fprintf(&b, "output: %s\n", logPath)
+	if tail := readTail(logPath, detachLogTailBytes); tail != "" {
 		// 出力は外部由来の文字列を含みうる。データとして読ませ、中の ``` で囲みが閉じないよう
 		// 出力中の最長の ` の連続より長い fence で囲む (#422)。
 		fence := codeFence(tail)
@@ -540,7 +545,8 @@ func (n detachNotice) body(now time.Time) string {
 }
 
 // formatDetachPrompt は便を受けた claude への prompt。originText は fetchDetachOrigin の結果。
-func formatDetachPrompt(selfHandle string, n detachNotice, originText string, now time.Time, footer string) string {
+// detachDir は spool の位置 (issue #437)。
+func formatDetachPrompt(selfHandle string, n detachNotice, originText string, now time.Time, footer string, detachDir string) string {
 	r := n.Record
 	causedBy := n.noticeMessageID()
 	origin := fmt.Sprintf("%s からの依頼", r.Session)
@@ -559,7 +565,7 @@ func formatDetachPrompt(selfHandle string, n detachNotice, originText string, no
 			"`mcp__agent-hub__send_message` で %s へ送ってください。\n"+
 			"その際、`caused_by` に `%s` を設定してください (因果チェーン追跡 — issue #162)。\n"+
 			"宛先 (to) は必ず `%s` を指定。team 宛 broadcast は避け、送信者個人へ DM で返すこと。",
-		selfHandle, origin, n.body(now), originText, r.Session, causedBy, r.Session,
+		selfHandle, origin, n.body(now, detachDir), originText, r.Session, causedBy, r.Session,
 	)
 	return base + detachGuidance + footerInstruction(footer)
 }
@@ -601,8 +607,10 @@ func fetchDetachOrigin(ctx context.Context, f threadFetcher, causedBy string, st
 	var b strings.Builder
 	b.WriteString(head)
 	b.WriteString("処理を流したときの依頼を hub から引いて載せます。作業の続きはこの依頼を正としてください。\n")
-	fmt.Fprintf(&b, "--- 元の依頼 id=%s from %s to %s 送信時刻 %s ---\n%s\n--- 元の依頼ここまで ---",
-		orig.ID, orig.Sender, orig.To, orig.Timestamp, truncate(orig.Body, detachOriginMaxChars))
+	bodyText := truncate(orig.Body, detachOriginMaxChars)
+	fence := codeFence(bodyText)
+	fmt.Fprintf(&b, "--- 元の依頼 id=%s from %s to %s 送信時刻 %s ---\n%s\n%s\n%s\n--- 元の依頼ここまで ---",
+		orig.ID, orig.Sender, orig.To, orig.Timestamp, fence, bodyText, fence)
 	slog.Info("[detach] origin attached", "caused_by", causedBy)
 	if stage == contextStageThread {
 		// 取得済みの鎖を使って、元の依頼より前の便を段 2 と同じ形で添える

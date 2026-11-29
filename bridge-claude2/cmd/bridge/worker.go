@@ -569,13 +569,14 @@ func runPrompt(
 	tracker *activityTracker,
 	journal *Journal,
 ) error {
-	_, err := runPromptReport(ctx, client, runner, msg, prompt, cfg, tracker, journal)
+	_, err := runPromptReport(ctx, client, runner, msg, prompt, cfg, tracker, journal, nil, false)
 	return err
 }
 
 // runPromptReport は runPrompt と同じ処理をし、停止 (ctx の取り消し) で返信なしに中断された
 // (= 依頼主に中断通知を出す経路に入った) かも返す。detach の便が、中断された便を出し直すのに
-// 使う (#422)。
+// 使う (#422)。onInterrupt は中断通知の送信前に呼ばれる (nil 可。issue #437)。
+// forDetach が true なら、中断通知に detach 便用の文言を使う (issue #437)。
 func runPromptReport(
 	ctx context.Context,
 	client *agenthub.Client,
@@ -585,6 +586,8 @@ func runPromptReport(
 	cfg *config,
 	tracker *activityTracker,
 	journal *Journal,
+	onInterrupt func(),
+	forDetach bool,
 ) (interrupted bool, err error) {
 	// issue #395: detach で切り離した処理の便を、この依頼主のセッションに返すため
 	ctx = withInbound(ctx, msg.Sender, msg.ID)
@@ -626,7 +629,16 @@ func runPromptReport(
 			if ctx.Err() != nil && !usage.repliedTo(msg.ID) {
 				slog.Info("handleOne: query ended without reply during shutdown — sending interrupt notice (issue #337)",
 					"msg_id", msg.ID, "err", ctx.Err())
-				sendInterruptNotice(ctx, client, journal, msg)
+				// issue #437: 便のターンなら、中断通知より先に印を外す (SIGKILL までの 5 秒を稼ぐ)
+				if onInterrupt != nil {
+					onInterrupt()
+				}
+				// issue #437: 便のターンなら、便用の中断通知文言を使う
+				if forDetach {
+					sendDetachInterruptNotice(ctx, client, journal, msg)
+				} else {
+					sendInterruptNotice(ctx, client, journal, msg)
+				}
 				return true, nil
 			}
 			if usage.TerminatedAfterResult {
@@ -704,7 +716,16 @@ func runPromptReport(
 	if ctx.Err() != nil {
 		slog.Info("handleOne: query cancelled by shutdown — sending interrupt notice instead of error report (issue #337)",
 			"msg_id", msg.ID, "err", lastErr)
-		sendInterruptNotice(ctx, client, journal, msg)
+		// issue #437: 便のターンなら、中断通知より先に印を外す (SIGKILL までの 5 秒を稼ぐ)
+		if onInterrupt != nil {
+			onInterrupt()
+		}
+		// issue #437: 便のターンなら、便用の中断通知文言を使う
+		if forDetach {
+			sendDetachInterruptNotice(ctx, client, journal, msg)
+		} else {
+			sendInterruptNotice(ctx, client, journal, msg)
+		}
 		return true, lastErr
 	}
 
