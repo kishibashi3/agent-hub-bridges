@@ -78,6 +78,7 @@ func (stoppedCtx) Err() error { return context.Canceled }
 // TestHandleOne_ShutdownWithNonErrorResultSendsOneInterruptNotice: 停止中に内側 claude が
 // is_error=false の result で終わり、この依頼に返信していなければ、中断通知を 1 通返す (issue #337)。
 func TestHandleOne_ShutdownWithNonErrorResultSendsOneInterruptNotice(t *testing.T) {
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "false")
 	client, cfg, runner, hub, journal := newTestEnv(t, writeFakeClaude(t, t.TempDir(), okResultLine(), 0))
 	if err := handleOne(stoppedCtx{context.Background()}, client, runner, inbound("hello"), cfg, &activityTracker{}, journal); err != nil {
 		t.Fatalf("handleOne: %v", err)
@@ -100,6 +101,7 @@ func TestHandleOne_ShutdownWithNonErrorResultSendsOneInterruptNotice(t *testing.
 // TestHandleOne_ShutdownAfterInnerReplyNoNotice: 内側がこの依頼に返信済みなら、停止中に
 // 終わっても中断通知は送らない (返信は 1 通のまま)。
 func TestHandleOne_ShutdownAfterInnerReplyNoNotice(t *testing.T) {
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "false")
 	lines := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__agent-hub__send_message","input":{"to":"@peer","message":"x","caused_by":"msg-1"}}]}}` + "\n" +
 		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":false}]}}` + "\n" +
 		okResultLine()
@@ -115,6 +117,7 @@ func TestHandleOne_ShutdownAfterInnerReplyNoNotice(t *testing.T) {
 // TestHandleOne_NonErrorResultWithoutShutdownNoNotice: 停止が掛かっていなければ、従来どおり
 // bridge からは何も送らない (中断していない依頼の返信数は変わらない)。
 func TestHandleOne_NonErrorResultWithoutShutdownNoNotice(t *testing.T) {
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "false")
 	client, cfg, runner, hub, journal := newTestEnv(t, writeFakeClaude(t, t.TempDir(), okResultLine(), 0))
 	if err := handleOne(context.Background(), client, runner, inbound("hello"), cfg, &activityTracker{}, journal); err != nil {
 		t.Fatalf("handleOne: %v", err)

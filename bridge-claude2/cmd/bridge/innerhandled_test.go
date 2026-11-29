@@ -186,6 +186,7 @@ func TestSpawnSubprocess_SetsBridgeEnv(t *testing.T) {
 // TestProcessMessages_SkipsInnerHandled は内側セッションが先回りで返信した inbound (m2) を
 // bridge が再 dispatch せず、MarkAsRead のみ行うことを end-to-end で検証する (issue #264 方針 A)。
 func TestProcessMessages_SkipsInnerHandled(t *testing.T) {
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "false")
 	dir := t.TempDir()
 	countFile := filepath.Join(dir, "count")
 	lines := strings.Join([]string{
