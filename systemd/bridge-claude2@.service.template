@@ -33,11 +33,11 @@ EnvironmentFile=/home/hatch/.agent-hub/systemd/%i.env
 # 3. グループ別 env（オプション、存在しない場合はスキップ）
 EnvironmentFile=-/home/hatch/.agent-hub/env/%i.env
 
+# PATH for claude CLI
+Environment="PATH=/home/hatch/.local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
 # bridge 実行
-ExecStart=/home/hatch/.agent-hub/bin/bridge-claude2 \
-  --participant %i \
-  ${BRIDGE_WORKDIR:+--workdir ${BRIDGE_WORKDIR}} \
-  ${BRIDGE_TENANT:+--tenant ${BRIDGE_TENANT}}
+ExecStart=/home/hatch/.agent-hub/bin/bridge-claude2 --participant %i --workdir ${BRIDGE_WORKDIR}
 
 # 自動再起動設定（idle timeout 後の再起動）
 Restart=always
