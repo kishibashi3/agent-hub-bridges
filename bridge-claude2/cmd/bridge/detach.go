@@ -355,7 +355,19 @@ func supervisorLost(rec detachRecord, now time.Time) string {
 
 // isDetachSupervisor は pid のプロセスが id の見届け役 (`detach-run <dir>/<id>.json`) かを返す。
 func isDetachSupervisor(pid int, id string) bool {
-	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+	procPath := filepath.Join("/proc", strconv.Itoa(pid), "cmdline")
+	var data []byte
+	var err error
+	// /proc/<pid>/cmdline 読み取りの race condition 対策: 失敗時に短時間 retry (#466)
+	for attempt := 0; attempt < 3; attempt++ {
+		data, err = os.ReadFile(procPath)
+		if err == nil {
+			break
+		}
+		if attempt < 2 {
+			time.Sleep(1 * time.Millisecond)
+		}
+	}
 	if err != nil {
 		return false
 	}
