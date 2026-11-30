@@ -149,7 +149,7 @@ func TestDetach_RequiresEnv(t *testing.T) {
 func TestDetach_LostSupervisor_ChildStillRunning(t *testing.T) {
 	dir := setDetachEnv(t)
 	gate := filepath.Join(t.TempDir(), "gate")
-	rec := startDetach(t, dir, "--", fmt.Sprintf("while [ ! -e '%s' ]; do sleep 0.05; done", gate))
+	rec := startDetach(t, dir, "--", fmt.Sprintf("SECONDS=0; while [ $SECONDS -lt 30 ] && [ ! -e '%s' ]; do sleep 0.05; done", gate))
 	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
 	// テスト終了時に子プロセスのプロセスグループを確実に停止する。
 	// gate ファイル経由の正常終了が失敗した場合のフォールバック。
