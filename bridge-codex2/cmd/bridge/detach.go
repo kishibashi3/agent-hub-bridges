@@ -321,6 +321,9 @@ func pendingDetachNotices(dir string, now time.Time) []detachNotice {
 	return out
 }
 
+// isDetachSupervisorFunc は supervisorLost 内で呼ばれる関数。テストコードで差し替え可能。
+var isDetachSupervisorFunc = isDetachSupervisor
+
 // supervisorLost は見届け役が終了の記録を書かずに消えていれば理由を返す。走行中なら "".
 func supervisorLost(rec detachRecord, now time.Time) string {
 	if rec.SupervisorPID <= 0 {
@@ -343,10 +346,15 @@ func supervisorLost(rec detachRecord, now time.Time) string {
 		// exec の途中で cmdline が空または親の argv のままの場合があるため、上限つきで待つ (#466)。
 		// deadline は time.Now() 基準 (引数 now 基準だと、前の record 処理で時間が過ぎると
 		// 後の record は 1 回読みに戻る)。
+		// 期限切れ後でも必ず 1 回は読み直す (#475)。
 		deadline := time.Now().Add(100 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			if isDetachSupervisor(rec.SupervisorPID, rec.ID) {
+		for {
+			expired := !time.Now().Before(deadline)
+			if isDetachSupervisorFunc(rec.SupervisorPID, rec.ID) {
 				return ""
+			}
+			if expired {
+				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}

@@ -461,3 +461,117 @@ func TestDetachNotice_ReadsLogFromDetachDir(t *testing.T) {
 		t.Errorf("body should contain real output:\n%s", body)
 	}
 }
+
+// #475: 期限切れ後でも必ず 1 回は cmdline を読み直す。
+func TestSupervisorLost_ExpiredDeadlineStillReadsCmdline(t *testing.T) {
+	rec := detachRecord{
+		ID:             "test-id",
+		SupervisorPID:  os.Getpid(), // test process 自身の pid（readStartTime が成功する）
+		SupervisorStart: 0,           // StartZero の枝をテスト
+		StartedAt:      time.Now().UTC().Format(time.RFC3339Nano),
+	}
+
+	// mock: 1 回目は false（見届け役ではない）、2 回目以降は true（見届け役）を返す
+	calls := 0
+	mockIsDetachSupervisor := func(pid int, id string) bool {
+		calls++
+		// 1 回目の呼び出し時に時間を進める（期限切れをシミュレート）
+		if calls == 1 {
+			time.Sleep(110 * time.Millisecond)
+			return false
+		}
+		return true
+	}
+
+	// mock を差し替え
+	orig := isDetachSupervisorFunc
+	isDetachSupervisorFunc = mockIsDetachSupervisor
+	t.Cleanup(func() { isDetachSupervisorFunc = orig })
+
+	// 期限切れ後でも 2 回目の呼び出しで正しく判定される
+	lost := supervisorLost(rec, time.Now())
+	if lost != "" {
+		t.Errorf("期限切れ後でも見届け役が走っていれば running: got %q", lost)
+	}
+	if calls != 2 {
+		t.Errorf("isDetachSupervisor 呼び出し回数 = %d, want 2", calls)
+	}
+}
+
+// #475: 修正前のループで、期限切れ後に読み直さないケースを再現する。
+func TestSupervisorLost_OldLoopFailsAfterDeadline(t *testing.T) {
+	rec := detachRecord{
+		ID:             "test-id",
+		SupervisorPID:  os.Getpid(),
+		SupervisorStart: 0,
+		StartedAt:      time.Now().UTC().Format(time.RFC3339Nano),
+	}
+
+	// 修正前のループを再現
+	oldLoop := func(rec detachRecord) string {
+		deadline := time.Now().Add(100 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			if isDetachSupervisorFunc(rec.SupervisorPID, rec.ID) {
+				return ""
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return "見届け役 (detach-run) が終了の記録を書かずに消えた (pid は別のプロセスが再利用)"
+	}
+
+	// mock: 1 回目は false、2 回目以降は true
+	calls := 0
+	mockIsDetachSupervisor := func(pid int, id string) bool {
+		calls++
+		if calls == 1 {
+			time.Sleep(110 * time.Millisecond)
+			return false
+		}
+		return true
+	}
+
+	orig := isDetachSupervisorFunc
+	isDetachSupervisorFunc = mockIsDetachSupervisor
+	t.Cleanup(func() { isDetachSupervisorFunc = orig })
+
+	// 修正前のループでは「消えた」になる（読み直さない）
+	lost := oldLoop(rec)
+	if lost == "" {
+		t.Error("修正前のループは期限切れ後に読み直さない: want lost")
+	}
+	if calls != 1 {
+		t.Errorf("修正前のループの呼び出し回数 = %d, want 1", calls)
+	}
+}
+
+// #475: ずっと外れる場合は「消えた」を返す（無限に待たない）。
+func TestSupervisorLost_AlwaysFalseReturnsLost(t *testing.T) {
+	rec := detachRecord{
+		ID:             "test-id",
+		SupervisorPID:  os.Getpid(),
+		SupervisorStart: 0,
+		StartedAt:      time.Now().UTC().Format(time.RFC3339Nano),
+	}
+
+	// mock: 常に false を返す
+	mockIsDetachSupervisor := func(pid int, id string) bool {
+		return false
+	}
+
+	orig := isDetachSupervisorFunc
+	isDetachSupervisorFunc = mockIsDetachSupervisor
+	t.Cleanup(func() { isDetachSupervisorFunc = orig })
+
+	start := time.Now()
+	lost := supervisorLost(rec, time.Now())
+	elapsed := time.Since(start)
+
+	// 無限に待たず、上限で打ち切る
+	if lost == "" {
+		t.Error("ずっと外れる場合は lost を返す")
+	}
+	// 上限 100ms + 許容誤差
+	if elapsed > 150*time.Millisecond {
+		t.Errorf("待ち時間 = %v, want ≤150ms", elapsed)
+	}
+}
