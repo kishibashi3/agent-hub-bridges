@@ -20,6 +20,17 @@ changes between minor versions are possible until `v1.0.0`.
 - `retentionDays <= 0` のときは削除を無効化
 - テスト追加: `TestCleanupOldDetachFiles_*` (3 ケース)
 
+### Fixed — TestDetach_LostSupervisor_ChildStillRunning が子プロセスを残す問題 (issue #474)
+
+`TestDetach_LostSupervisor_ChildStillRunning` が子プロセスを残す問題を修正。
+テストが終了しても、gate ファイルを待つ bash ループが残り続けていた。
+
+- テスト終了時に `defer` でプロセスグループ全体に SIGKILL を送るように変更
+- 修正対象: `bridge-claude2/cmd/bridge/detach_test.go` と `bridge-codex2/cmd/bridge/detach_test.go`
+- これにより、テストを繰り返し実行してもプロセスが蓄積しなくなる
+
+関連: #476 (52 個の残プロセスの根本原因)
+
 ### Fixed — bridge-codex2: detach spool・journal・codex-home を tenant で分離 (issue #436)
 
 bridge-codex2 の記録ファイル・ディレクトリ（journal / detach spool / codex-home）が
