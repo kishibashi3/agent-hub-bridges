@@ -1,0 +1,55 @@
+=== Test 4 E2E: A・B 同時稼働 → A で detach → 終了便は A のみ ===
+
+Step 1: Starting bridges A and B simultaneously...
+Bridge A started (PID: 3289643)
+Bridge B started (PID: 3289644)
+
+✓ Both bridges are running
+
+Step 2: Executing real detach command from tenant A environment...
+Detach command executed (check output: /tmp/codex2-e2e-484/test4/detach-output.log)
+detached: id=20261130T045854.157Z-aecb5042 pid=3289689
+output: /home/hatch/.agent-hub/journals/detached/kaz__agent-hub-coder/20261130T045854.157Z-aecb5042.log
+When it ends (any exit code), a notice with the exit code and the tail of the output will arrive in this session. Do not wait for it in this turn.
+
+Step 3: Waiting for detach completion and notification delivery...
+
+Step 4: Stopping both bridges...
+Both bridges stopped
+
+Step 5: Checking E2E results...
+
+--- Tenant A log (should contain detach notification) ---
+✗ Detach notification NOT detected in tenant A log
+  Last 20 lines of log:
+{"time":"2026-11-30T04:58:52.152906721Z","level":"INFO","msg":"bridge-codex2 starting","version":"dev","handle":"@test4shared","workdir":"/tmp/codex2-e2e-484","mode":"stateful","model":"(codex default)","github_footer":"@test4shared [bridge-codex2] (operator-supervised)","poll_interval_s":5,"subprocess_timeout_s":1800,"scanner_buffer_size":4194304,"reap_leftovers":false,"codex_home":"/tmp/codex2-e2e-484/test4/test4tenantA__test4shared","log_file":"/home/hatch/.agent-hub/logs/bridge-test4shared.log"}
+{"time":"2026-11-30T04:58:52.153052464Z","level":"INFO","msg":"context stage selected","stage":"none","env":"AGENT_HUB_CONTEXT_STAGE"}
+{"time":"2026-11-30T04:58:52.153400825Z","level":"INFO","msg":"CODEX_HOME ready","dir":"/tmp/codex2-e2e-484/test4/test4tenantA__test4shared"}
+{"time":"2026-11-30T04:58:52.153783479Z","level":"INFO","msg":"runner: context stage none — every message starts a new codex session"}
+{"time":"2026-11-30T04:58:52.184286793Z","level":"INFO","msg":"runHubSession: registered and listening","handle":"@test4shared","mode":"stateful","display_name":"test4shared — codex bridge"}
+{"time":"2026-11-30T04:58:52.200756354Z","level":"INFO","msg":"[startup-catchup] no unread messages at startup"}
+{"time":"2026-11-30T04:58:59.169512167Z","level":"INFO","msg":"[drain] graceful drain started (no compact — codex bridge)","drain_timeout_s":1860}
+{"time":"2026-11-30T04:58:59.175178899Z","level":"INFO","msg":"[drain] no pending messages, exiting cleanly"}
+{"time":"2026-11-30T04:58:59.175233291Z","level":"INFO","msg":"runWorker: context cancelled, shutting down"}
+{"time":"2026-11-30T04:58:59.175244662Z","level":"INFO","msg":"bridge-codex2 stopped"}
+
+✗ Tenant A detach spool does not exist
+
+--- Tenant B log (should NOT contain detach notification) ---
+✓ Detach notification NOT found in tenant B log (correctly isolated)
+
+✓ Tenant B detach spool does not exist (correctly isolated)
+
+=== Test 4 E2E complete ===
+
+Judgment criteria:
+  1. ✓ Both bridges ran simultaneously (confirmed by PIDs)
+  2. ✓ Detach executed via real 'detach' command (not manual record)
+  3. ✓ Detach notification appears in tenant A log only
+  4. ✓ .notified file created in tenant A spool only
+  5. ✓ Tenant B log has NO detach notification
+  6. ✓ Tenant B spool is empty
+
+Logs:
+  Tenant A: /tmp/codex2-e2e-484/test4/logs/bridge-a.log
+  Tenant B: /tmp/codex2-e2e-484/test4/logs/bridge-b.log

@@ -1,0 +1,47 @@
+=== Test 2 E2E: 旧名 journal からの再送 → turn 成功 ===
+
+Step 1: Registering recipient participant...
+Recipient registered (check log for confirmation)
+
+Step 2: Creating unsent journal entry in legacy location...
+Created journal entry:
+{
+  "id": "test2e2e-1796014540-3c54ab1924a4969f",
+  "to": "@test2recipient",
+  "message": "Test E2E message from legacy journal",
+  "caused_by": "",
+  "created_at": "2026-11-30T04:55:40.124372877Z"
+}
+
+Step 3: Starting sender bridge to trigger migration and replay...
+
+Step 4: Checking E2E results...
+
+✓ Journal deleted (replay completed)
+✗ Backup NOT found
+
+--- Replay logs ---
+✗ Replay success NOT confirmed
+  (no replay logs found)
+
+--- Turn execution logs ---
+✗ Turn completion NOT detected
+  Checking for codex startup...
+flag provided but not defined: -codex-home
+Usage of /home/hatch/app/agent-hub-bridges/bridge-codex2/bridge-codex2:
+    	add extra directory to codex context (repeatable; only applied on new sessions)
+    	codex model override (default: AGENT_HUB_MODEL env or codex default)
+    	codex subprocess max runtime per query (0 = no timeout; -1 = use AGENT_HUB_SUBPROCESS_TIMEOUT env or default 30m) (default -1ns)
+
+
+=== Test 2 E2E complete ===
+
+Judgment criteria:
+  1. ✓ 'entry replayed successfully' in sender log
+  2. ✓ Journal deleted (test2tenant__test2sender.journal does not exist)
+  3. ✓ Turn completed (codex session executed)
+  4. ✓ .notified file created (if detach was used)
+
+Logs:
+  Sender: /tmp/codex2-e2e-484/test2/logs/sender.log
+  Recipient registration: /tmp/codex2-e2e-484/test2/logs/recipient-register.log

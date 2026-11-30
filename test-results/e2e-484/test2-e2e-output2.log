@@ -1,0 +1,49 @@
+=== Test 2 E2E: 旧名 journal からの再送 → turn 成功 ===
+
+Step 1: Registering recipient participant...
+Recipient registered (check log for confirmation)
+
+Step 2: Creating unsent journal entry in legacy location...
+Created journal entry:
+{
+  "id": "test2e2e-1796014570-e8e7b6b07201f0f4",
+  "to": "@test2recipient",
+  "message": "Test E2E message from legacy journal",
+  "caused_by": "",
+  "created_at": "2026-11-30T04:56:10.224269389Z"
+}
+
+Step 3: Starting sender bridge to trigger migration and replay...
+
+Step 4: Checking E2E results...
+
+✓ Journal deleted (replay completed)
+✓ Backup exists: test2sender.journal.pre-tenant
+
+--- Replay logs ---
+✓ Entry replayed successfully
+{"time":"2026-11-30T04:56:10.291654525Z","level":"INFO","msg":"replayJournal: entry replayed successfully","id":"test2e2e-1796014570-e8e7b6b07201f0f4"}
+
+--- Turn execution logs ---
+✗ Turn completion NOT detected
+  Checking for codex startup...
+{"time":"2026-11-30T04:56:10.243107978Z","level":"INFO","msg":"bridge-codex2 starting","version":"dev","handle":"@test2sender","workdir":"/tmp/codex2-e2e-484","mode":"stateful","model":"(codex default)","github_footer":"@test2sender [bridge-codex2] (operator-supervised)","poll_interval_s":5,"subprocess_timeout_s":1800,"scanner_buffer_size":4194304,"reap_leftovers":false,"codex_home":"/tmp/codex2-e2e-484/test2/test2tenant__test2sender","log_file":"/home/hatch/.agent-hub/logs/bridge-test2sender.log"}
+{"time":"2026-11-30T04:56:10.251300266Z","level":"INFO","msg":"state: migrated legacy file","from":"/tmp/codex2-e2e-484/test2/journals/test2sender.journal","to":"/tmp/codex2-e2e-484/test2/journals/test2tenant__test2sender.journal","backup":"/tmp/codex2-e2e-484/test2/journals/test2sender.journal.pre-tenant"}
+{"time":"2026-11-30T04:56:10.251571723Z","level":"INFO","msg":"CODEX_HOME ready","dir":"/tmp/codex2-e2e-484/test2/test2tenant__test2sender"}
+{"time":"2026-11-30T04:56:10.252104492Z","level":"INFO","msg":"runner: context stage none — every message starts a new codex session"}
+{"time":"2026-11-30T04:56:10.273626651Z","level":"INFO","msg":"runHubSession: registered and listening","handle":"@test2sender","mode":"stateful","display_name":"test2sender — codex bridge"}
+{"time":"2026-11-30T04:56:40.236096795Z","level":"INFO","msg":"[drain] graceful drain started (no compact — codex bridge)","drain_timeout_s":1860}
+{"time":"2026-11-30T04:56:40.242426105Z","level":"INFO","msg":"bridge-codex2 stopped"}
+
+
+=== Test 2 E2E complete ===
+
+Judgment criteria:
+  1. ✓ 'entry replayed successfully' in sender log
+  2. ✓ Journal deleted (test2tenant__test2sender.journal does not exist)
+  3. ✓ Turn completed (codex session executed)
+  4. ✓ .notified file created (if detach was used)
+
+Logs:
+  Sender: /tmp/codex2-e2e-484/test2/logs/sender.log
+  Recipient registration: /tmp/codex2-e2e-484/test2/logs/recipient-register.log
