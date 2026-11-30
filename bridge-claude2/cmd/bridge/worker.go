@@ -60,6 +60,10 @@ const (
 	defaultInboxPollInterval = 30 * time.Second
 )
 
+// errIdleTimeout は warm idle タイムアウトによる正常終了を示す sentinel error (issue #483)。
+// runHubSession がこのエラーを返した場合、runWorker は reconnecting せずに終了する。
+var errIdleTimeout = errors.New("idle timeout reached")
+
 // resetIdleTimer はアイドルタイマーをリセットする (issue #453)。
 // timer が nil の場合は何もしない。メッセージ処理後に呼び出す。
 func resetIdleTimer(timer *time.Timer, timeout time.Duration) {
@@ -127,6 +131,12 @@ func runWorker(ctx context.Context, cfg *config, mcpConfigPath string) {
 		if ctx.Err() != nil {
 			// issue #178: runHubSession 内の polling loop で graceful drain 済み
 			slog.Info("runWorker: context cancelled, shutting down")
+			return
+		}
+
+		// issue #483: idle timeout による正常終了 → reconnecting せずに終了
+		if errors.Is(err, errIdleTimeout) {
+			slog.Info("runWorker: idle timeout — shutting down gracefully")
 			return
 		}
 
@@ -367,11 +377,11 @@ func runHubSession(
 				}
 				continue
 			case <-idleTimeoutCh:
-				// issue #453: warm idle タイムアウト — graceful 終了
+				// issue #453, #483: warm idle タイムアウト — graceful 終了
 				slog.Info("runHubSession: idle timeout reached — shutting down gracefully",
 					"timeout_s", cfg.IdleTimeout.Seconds())
 				runGracefulDrain(client, runner, cfg, cursor, tracker, journal, selfHandle, sleeper)
-				return cursor, true, nil // エラーではなく正常終了
+				return cursor, true, errIdleTimeout
 			}
 		}
 
@@ -391,8 +401,11 @@ func runHubSession(
 
 		cursor = processMessages(ctx, cfg, client, runner, router, cursor,
 			tracker, gapTracker, journal, sleeper, msgs, nil, "runHubSession")
-		// issue #453: メッセージを処理したらアイドルタイマーをリセット
-		resetIdleTimer(idleTimer, cfg.IdleTimeout)
+		// issue #453, #483: メッセージを実際に処理した場合のみアイドルタイマーをリセット
+		// (空の inbox での safety-net poll はリセットしない)
+		if len(msgs) > 0 {
+			resetIdleTimer(idleTimer, cfg.IdleTimeout)
+		}
 	}
 }
 
