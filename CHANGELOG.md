@@ -8,6 +8,13 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — systemd: tenant / model / display-name が渡らない、停止手順が直接起動の bridge に当たらない
+
+- `generate-systemd-env.sh --tenant` は bridge が読まない `BRIDGE_TENANT` を書いていた。`AGENT_HUB_TENANT` に変更 (指定すると fleet.env より優先される)
+- `--model` (`AGENT_HUB_MODEL`) と `--display-name` (`BRIDGE_DISPLAY_NAME`) を追加。unit は `--display-name` を渡す
+- `docs/idle-restart-rollout.md` §3.3 の検索を `-participant` / `--participant` の両方に対応
+- 配置済みの unit と env ファイルは自動では変わらない。反映には unit の置き換えと env への追記が必要
+
 ### Fixed — bridge-claude2: 通常の依頼で detach が起動できない / 返信なしの差し戻しが効かない (issue #395, #393)
 
 #451 で `handleOne` が `runPromptReport` を通らず `runPersistentTask` を呼ぶようになり、処理中の依頼が ctx に載らなくなっていた。
