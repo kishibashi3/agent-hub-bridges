@@ -39,7 +39,7 @@ Environment="PATH=/home/hatch/.local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/
 # bridge 実行
 # tenant / model は env (AGENT_HUB_TENANT / AGENT_HUB_MODEL) を bridge が直接読む。
 # BRIDGE_DISPLAY_NAME が未設定なら空文字が渡り、bridge の既定の表示名になる。
-ExecStart=/home/hatch/.agent-hub/bin/bridge-claude2 --participant %i --workdir ${BRIDGE_WORKDIR} --display-name ${BRIDGE_DISPLAY_NAME}
+ExecStart=/home/hatch/.agent-hub/bin/bridge-claude2 --participant %i --workdir "${BRIDGE_WORKDIR:-}" --display-name "${BRIDGE_DISPLAY_NAME:-}"
 
 # 自動再起動設定（idle timeout 後の再起動）
 Restart=always
