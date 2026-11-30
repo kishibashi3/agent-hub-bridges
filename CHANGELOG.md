@@ -8,6 +8,12 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — bridge-claude2: 内側の `mark_as_read(all=true)` で別の bridge の便が消える / 二重に渡る (issue #497)
+
+内側の claude の `mark_as_read(all=true)` を PreToolUse フックで deny する。`message_id` / `message_ids` の指定は従来どおり使える。
+- deny した呼び出しは「残りの便を自分側の既読とみなす」判定に数えない
+- 手動セッションの `all=true` は対象外
+
 ### Added — bridge-claude2: 同じ handle の別の bridge が先に取った便を claude に渡さない (issue #497、段階 1)
 
 hub の `mark_as_read` が返す `newly_marked` が false なら渡さない。

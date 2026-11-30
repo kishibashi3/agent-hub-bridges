@@ -9,7 +9,9 @@
 //
 //   - limit 休眠の前に自分が MarkAsRead した便 (markedRead) → 自分
 //   - 内側の claude が mark_as_read(all=true) を呼んだときに手元に残っていた便 → 自分
-//     (all=true は ID を挙げないので innerHandled の skip に掛からず、従来は dispatch していた)
+//     (all=true は ID を挙げないので innerHandled の skip に掛からず、従来は dispatch していた)。
+//     all=true は別の bridge が取った便まで既読にするので hook.go で deny し、deny できたものは
+//     数えない。ここに来るのは deny できずに実行されうるものだけ (issue #497 の回帰 A / B)
 //   - 上のどれでもなく false → 他者。渡さない
 //
 // 取りこぼし側に倒さない (= 判断できないときは渡す):
@@ -31,7 +33,7 @@ import (
 
 // claimTracker は自分側で付けた既読を覚える。claudeRunner が持ち、reconnect をまたいで共有する。
 type claimTracker struct {
-	// markAllCount は内側の claude が mark_as_read(all=true) を呼んだ回数。
+	// markAllCount は内側の claude の mark_as_read(all=true) を deny できなかった query の数。
 	markAllCount atomic.Int64
 
 	mu  sync.Mutex
@@ -83,14 +85,19 @@ func claimMessage(ctx context.Context, client *agenthub.Client, tracker *claimTr
 	return false
 }
 
-// isMarkAllAsRead は tool_use が mark_as_read(all=true) かを返す。plugin 同梱サーバー等、
-// 完全名が違う tool も拾う (見逃すと残りの便を他者の claim と誤認して捨てるため)。
+// isMarkAsReadTool は plugin 同梱サーバー等、完全名が違う mark_as_read も拾う
+// (hook.go の markAsReadMatcher と揃える)。
+func isMarkAsReadTool(name string) bool {
+	return strings.HasPrefix(name, "mcp__") && strings.HasSuffix(name, "__mark_as_read")
+}
+
+// isMarkAllAsRead は tool_use が mark_as_read(all=true) かを返す。
 func isMarkAllAsRead(name string, raw []byte) bool {
-	if !strings.HasPrefix(name, "mcp__") || !strings.HasSuffix(name, "__mark_as_read") {
+	if !isMarkAsReadTool(name) {
 		return false
 	}
 	var in struct {
-		All bool `json:"all"`
+		All json.RawMessage `json:"all"`
 	}
-	return json.Unmarshal(raw, &in) == nil && in.All
+	return json.Unmarshal(raw, &in) == nil && lenientBool("all", in.All)
 }

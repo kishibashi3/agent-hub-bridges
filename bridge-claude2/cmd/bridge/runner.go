@@ -140,8 +140,9 @@ type queryUsage struct {
 	// handleOne がこれを runner.innerHandled に積み、processMessages が次の GetMessages
 	// で同じ ID を skip する (innerhandled.go 参照)。
 	InnerHandledIDs []string
-	// MarkAllObserved は内側の claude が mark_as_read(all=true) を呼んだかどうか。tool_result を
-	// 待たずに立てる (結果を読む前に止められても hub では既読になりうる。claim.go 参照)。
+	// MarkAllObserved は内側の claude が mark_as_read(all=true) を呼び、deny できていないかどうか。
+	// tool_result を待たずに立て (結果を読む前に止められても hub では既読になりうる。claim.go 参照)、
+	// フックで deny したら下ろす (立てたままだと残りの便を自分側と誤認して二重に渡す。issue #497)。
 	MarkAllObserved bool
 	// TerminatedAfterResult は result の後に claude が resultExitLimit 内に終わらず、bridge が
 	// 止めたかどうか (issue #395)。claude の中で動いていた作業も止まっているので、handleOne が
@@ -207,6 +208,16 @@ func warnUnexpectedAgentHubTool(name string) {
 			"not tracked by send confirmation (#266) / inner-handled guard (#264)",
 			"tool", name)
 	}
+}
+
+// anyNotDenied は deny していない mark_as_read(all=true) があるかを返す (issue #497)。
+func anyNotDenied(markAll map[string]bool) bool {
+	for _, denied := range markAll {
+		if !denied {
+			return true
+		}
+	}
+	return false
 }
 
 // extractInboundIDs は tool_use input から inbound message ID 群を抜き出す。
@@ -692,6 +703,9 @@ func readUntilResult(ctx context.Context, scanner *bufio.Scanner, stdinWriter io
 	// 対応する tool_result (is_error) を突き合わせて usage.SentMessageConfirmed と
 	// usage.InnerHandledIDs を確定させるために保持する。
 	pending := map[string]pendingToolUse{}
+	// markAll は mark_as_read(all=true) の tool_use_id → deny したか (issue #497)。
+	// assistant イベントとフックのどちらが先に届いてもよいように、両方をここに書く。
+	markAll := map[string]bool{}
 	// rc は Stop フックで処理中の依頼への返信を確かめる (issue #393)。ctx に依頼が無ければ常に許可。
 	rc := newReplyCheck(ctx)
 
@@ -727,9 +741,12 @@ func readUntilResult(ctx context.Context, scanner *bufio.Scanner, stdinWriter io
 		// issue #345: control_request (PreToolUse の hook_callback 等) には必ず応答する。
 		// 応答しないと CLI はツール実行を止めたまま待ち続ける。
 		if ev.Type == "control_request" {
-			handleControlRequest(stdinWriter, ev.RequestID, ev.Request, func(active bool) map[string]any {
+			if id := handleControlRequest(stdinWriter, ev.RequestID, ev.Request, func(active bool) map[string]any {
 				return rc.stopHookOutput(usage.InnerHandledIDs, active)
-			})
+			}); id != "" {
+				markAll[id] = true
+				usage.MarkAllObserved = anyNotDenied(markAll)
+			}
 			continue
 		}
 
@@ -758,7 +775,10 @@ func readUntilResult(ctx context.Context, scanner *bufio.Scanner, stdinWriter io
 					}
 					warnUnexpectedAgentHubTool(block.Name)
 					if isMarkAllAsRead(block.Name, block.Input) {
-						usage.MarkAllObserved = true
+						if _, seen := markAll[block.ID]; !seen {
+							markAll[block.ID] = false
+						}
+						usage.MarkAllObserved = anyNotDenied(markAll)
 					}
 					if block.Name == sendMessageToolName || block.Name == markAsReadToolName {
 						pending[block.ID] = pendingToolUse{

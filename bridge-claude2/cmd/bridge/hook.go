@@ -6,6 +6,7 @@
 // 待つ。ブロック対象なら permissionDecision: deny を返し、コマンドを起動させない。
 // Monitor (issue #388) と ScheduleWakeup / CronCreate (issue #389) は常に deny し、待たずに依頼主へ返すよう案内する。
 // どれもターンが終わった後に harness が起こす前提のツールで、依頼ごとに終わる bridge では予約ごと消える。
+// mark_as_read(all=true) は、同じ handle の別の bridge が取得済みの便まで既読にするので deny する (issue #497)。
 //
 // CLI は応答が来るまでツールの実行を止めたまま待つため、control_request には必ず何かを返す
 // (未知の callback_id は許可、未対応の subtype は error)。
@@ -32,6 +33,13 @@ const (
 	cronCreateHookCallbackID     = "hook_deny_cron_create"
 )
 
+// markAllHookCallbackID は mark_as_read(all=true) を deny する PreToolUse フックの callback ID (issue #497)。
+// matcher は正規表現。plugin 同梱サーバー経由の名前にも当てる (isMarkAsReadTool と揃える)。
+const (
+	markAllHookCallbackID = "hook_deny_mark_all"
+	markAsReadMatcher     = "mcp__.*__mark_as_read"
+)
+
 // deniedToolMessages は中身によらず deny するツールの callback ID と理由文。
 var deniedToolMessages = map[string]string{
 	monitorHookCallbackID:        monitorDeniedMessage,
@@ -50,6 +58,7 @@ func initializeRequest(withHooks bool) map[string]any {
 				{"matcher": "Monitor", "hookCallbackIds": []string{monitorHookCallbackID}},
 				{"matcher": "ScheduleWakeup", "hookCallbackIds": []string{scheduleWakeupHookCallbackID}},
 				{"matcher": "CronCreate", "hookCallbackIds": []string{cronCreateHookCallbackID}},
+				{"matcher": markAsReadMatcher, "hookCallbackIds": []string{markAllHookCallbackID}},
 			},
 			// issue #393: 依頼主に返さずにターンを終えるのを 1 回だけ差し戻す (stophook.go)
 			"Stop": []map[string]any{
@@ -72,6 +81,8 @@ type controlRequest struct {
 			// RunInBackground は型を決めずに受ける (issue #379)。bool で受けると "true" などの
 			// 想定外の型で control_request 全体の parse が失敗し、pattern の deny まで効かなくなる。
 			RunInBackground json.RawMessage `json:"run_in_background"`
+			// All は mark_as_read の all (issue #497)。同じ理由で型を決めずに受ける。
+			All json.RawMessage `json:"all"`
 		} `json:"tool_input"`
 		// StopHookActive は Stop の hook_callback で CLI が付ける (issue #393)。
 		// Stop フックの差し戻しで続いているターンなら true。
@@ -80,9 +91,14 @@ type controlRequest struct {
 }
 
 // runInBackground は run_in_background を寛容に解釈する (issue #379)。
+func runInBackground(raw json.RawMessage) bool {
+	return lenientBool("run_in_background", raw)
+}
+
+// lenientBool は tool_input の真偽値を寛容に解釈する。
 // bool と、strconv.ParseBool で読める文字列 ("true" 等) を受け付ける。
 // 省略・null・解釈できない値は false (解釈できない値は warn を残す)。
-func runInBackground(raw json.RawMessage) bool {
+func lenientBool(field string, raw json.RawMessage) bool {
 	if len(raw) == 0 || string(raw) == "null" {
 		return false
 	}
@@ -96,25 +112,26 @@ func runInBackground(raw json.RawMessage) bool {
 			return v
 		}
 	}
-	slog.Warn("runner: unexpected run_in_background value, treating as false", "value", truncate(string(raw), 120))
+	slog.Warn("runner: unexpected boolean value in tool input, treating as false", "field", field, "value", truncate(string(raw), 120))
 	return false
 }
 
 // handleControlRequest は CLI からの control_request に control_response を返す。
 // どの分岐でも必ず応答を書く (応答しないと CLI がツール実行を止めたまま待ち続ける)。
 // stop は Stop フック (issue #393) の応答を返す。nil なら Stop は許可 (空の応答)。
-func handleControlRequest(w io.Writer, requestID string, raw json.RawMessage, stop func(stopHookActive bool) map[string]any) {
+// 戻り値は mark_as_read(all=true) を deny したときの tool_use_id (issue #497)。それ以外は ""。
+func handleControlRequest(w io.Writer, requestID string, raw json.RawMessage, stop func(stopHookActive bool) map[string]any) (deniedMarkAllID string) {
 	var req controlRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		slog.Warn("runner: control_request parse failed, replying error", "request_id", requestID, "err", err)
 		writeControlResponse(w, requestID, nil, fmt.Errorf("bridge: parse control_request: %w", err))
-		return
+		return ""
 	}
 	if req.Subtype != "hook_callback" {
 		slog.Warn("runner: unsupported control_request subtype, replying error",
 			"request_id", requestID, "subtype", req.Subtype)
 		writeControlResponse(w, requestID, nil, fmt.Errorf("bridge: unsupported control_request subtype %q", req.Subtype))
-		return
+		return ""
 	}
 	if req.CallbackID == stopHookCallbackID {
 		out := map[string]any{}
@@ -122,9 +139,14 @@ func handleControlRequest(w io.Writer, requestID string, raw json.RawMessage, st
 			out = stop(req.Input.StopHookActive)
 		}
 		writeControlResponse(w, requestID, out, nil)
-		return
+		return ""
 	}
-	writeControlResponse(w, requestID, blockingHookOutput(req), nil)
+	out := blockingHookOutput(req)
+	writeControlResponse(w, requestID, out, nil)
+	if req.CallbackID == markAllHookCallbackID && len(out) > 0 {
+		return req.Input.ToolUseID
+	}
+	return ""
 }
 
 // blockingHookOutput は hook_callback への応答 (hook output) を返す。
@@ -139,6 +161,14 @@ func blockingHookOutput(req controlRequest) map[string]any {
 			"tool_use_id", req.Input.ToolUseID,
 		)
 		return denyHookOutput(msg)
+	}
+	if req.CallbackID == markAllHookCallbackID {
+		if !lenientBool("all", req.Input.ToolInput.All) {
+			return map[string]any{}
+		}
+		slog.Warn("[claim] mark_as_read(all=true) detected, denying via PreToolUse hook (issue #497)",
+			"tool_name", req.Input.ToolName, "tool_use_id", req.Input.ToolUseID)
+		return denyHookOutput(markAllDeniedMessage)
 	}
 	if req.CallbackID != blockingHookCallbackID {
 		slog.Warn("runner: unknown hook callback_id, allowing", "callback_id", req.CallbackID)
@@ -201,6 +231,13 @@ const scheduleWakeupDeniedMessage = "Error: ScheduleWakeup is not available in t
 const cronCreateDeniedMessage = "Error: CronCreate is not available in this bridge.\n" +
 	"This bridge ends the claude process after each request, so cron jobs do not survive.\n\n" +
 	cannotWaitGuidance
+
+// markAllDeniedMessage は mark_as_read(all=true) を deny するときの理由 (issue #497)。
+// 個別の ID 指定は許可しているので、それを案内する。
+const markAllDeniedMessage = "Error: mark_as_read with all=true is not available in this bridge.\n" +
+	"It also marks messages this session has not handled, and those messages can be lost.\n" +
+	"Pass message_id or message_ids for only the messages you have handled. " +
+	"The bridge marks the message it delivered to you, and delivers the remaining ones later."
 
 // denyHookOutput は PreToolUse を deny する hook output を返す。
 func denyHookOutput(reason string) map[string]any {

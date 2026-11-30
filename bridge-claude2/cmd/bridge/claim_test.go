@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -106,6 +108,95 @@ func TestIsMarkAllAsRead(t *testing.T) {
 	for _, c := range cases {
 		if got := isMarkAllAsRead(c.name, []byte(c.raw)); got != c.want {
 			t.Errorf("isMarkAllAsRead(%q, %q) = %v, want %v", c.name, c.raw, got, c.want)
+		}
+	}
+}
+
+func markAllHookLine(toolUseID, toolInput string) string {
+	return `{"type":"control_request","request_id":"r-` + toolUseID + `","request":{"subtype":"hook_callback","callback_id":"` +
+		markAllHookCallbackID + `","input":{"tool_name":"` + markAsReadToolName + `","tool_use_id":"` + toolUseID +
+		`","tool_input":` + toolInput + `}}}`
+}
+
+// all=true だけを deny し、個別の ID 指定は許可する (issue #497)。
+func TestMarkAllHook_DeniesOnlyAll(t *testing.T) {
+	cases := []struct {
+		input string
+		deny  bool
+	}{
+		{`{"all":true}`, true},
+		{`{"all":"true"}`, true},
+		{`{"all":true,"message_id":"m1"}`, true},
+		{`{"all":false,"message_id":"m1"}`, false},
+		{`{"all":null,"message_ids":["m1"]}`, false},
+		{`{"message_id":"m1"}`, false},
+		{`{"all":{}}`, false},
+	}
+	for _, c := range cases {
+		var stdin bytes.Buffer
+		if _, err := readUntilResult(context.Background(), newStreamScanner(strings.NewReader(markAllHookLine("t1", c.input)+"\n"+resultLine+"\n"), 1<<20), &stdin, nil, false); err != nil {
+			t.Fatal(err)
+		}
+		got := parseControlResponses(t, stdin.String())
+		if len(got) != 1 || got[0].Response.Subtype != "success" {
+			t.Fatalf("%s: responses = %+v", c.input, got)
+		}
+		h := got[0].Response.Response.HookSpecificOutput
+		if (h != nil) != c.deny {
+			t.Fatalf("%s: hook output = %+v, want deny %v", c.input, h, c.deny)
+		}
+		if h != nil && (h.PermissionDecision != "deny" || h.PermissionDecisionReason != markAllDeniedMessage) {
+			t.Errorf("%s: hook output = %+v", c.input, h)
+		}
+	}
+}
+
+// deny した all=true は数えない (残りの便を自分側と誤認しない)。イベントの順序は問わない。
+// deny していない all=true が残れば従来どおり数える (issue #497 回帰 B)。
+func TestMarkAllObserved_ClearedWhenDenied(t *testing.T) {
+	t2 := strings.Replace(markAllEvent, `"id":"t1"`, `"id":"t2"`, 1)
+	hook := markAllHookLine("t1", `{"all":true}`)
+	cases := []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"not denied", []string{markAllEvent}, true},
+		{"denied after tool_use", []string{markAllEvent, hook}, false},
+		{"denied before tool_use", []string{hook, markAllEvent}, false},
+		{"one of two denied", []string{markAllEvent, t2, hook}, true},
+		{"both denied", []string{markAllEvent, t2, hook, markAllHookLine("t2", `{"all":true}`)}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			input := strings.Join(append(c.lines, resultLine), "\n") + "\n"
+			var stdin bytes.Buffer
+			usage, err := readUntilResult(context.Background(), newStreamScanner(strings.NewReader(input), 1<<20), &stdin, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if usage.MarkAllObserved != c.want {
+				t.Errorf("MarkAllObserved = %v, want %v", usage.MarkAllObserved, c.want)
+			}
+		})
+	}
+}
+
+// deny された all=true の後、他方の bridge が先に取った便 (m2) は渡さない。
+func TestProcessMessages_DeniedMarkAllDoesNotOwnRest(t *testing.T) {
+	got, _ := runClaimBatch(t, markAllEvent+"\n"+markAllHookLine("t1", `{"all":true}`)+"\n"+okResultLine(),
+		map[string]string{"m1": replyNew, "m2": replyTaken}, nil)
+	if !strings.Contains(got, "body-m1") || strings.Contains(got, "body-m2") {
+		t.Errorf("dispatched = %q, want m1 only", got)
+	}
+}
+
+// matcher (CLI 側の正規表現) と isMarkAsReadTool が同じ名前に当たること。
+func TestMarkAsReadMatcher_AgreesWithTracker(t *testing.T) {
+	re := regexp.MustCompile("^(?:" + markAsReadMatcher + ")$")
+	for _, name := range []string{markAsReadToolName, "mcp__plugin_agent-hub-plugin_agent-hub__mark_as_read", sendMessageToolName, "mark_as_read", "Bash"} {
+		if re.MatchString(name) != isMarkAsReadTool(name) {
+			t.Errorf("%s: matcher = %v, tracker = %v", name, re.MatchString(name), isMarkAsReadTool(name))
 		}
 	}
 }
