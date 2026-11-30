@@ -16,28 +16,124 @@ bridge-claude2 は `AGENT_HUB_WARM_IDLE=900s` で idle timeout 後にプロセ�
 **推奨案 A: `Restart=always` を systemd unit に追加**
 
 ### 2.1 判断根拠
-- 可逆（unit 1 行の追加）
+- 可逆（systemd unit の作成・削除）
 - 内部のみ（外部 API・権限変更なし）
 - L1 の範囲（operator 承認で実施可能）
 - 900 秒 warm idle の方針は変えない（タイマーはそのまま、再起動は軽量なリスナーの復帰のみ）
 
-### 2.2 段階適用方針
+### 2.2 前提の訂正（@muse 2026-11-30）
+- **当初の想定**: systemd unit が既存で 1 行変更のみ
+- **実態**: 17 台すべてが start-fleet-claude2.sh からの直接起動で systemd 管理下にない
+- **結論**: systemd unit の作成が step 0 になる
+
+### 2.3 段階適用方針
 検証で想定外のリソース増が見えたら見直す前提で、以下の段階で適用:
 
-1. **Phase 1**: 1〜2 台に適用
-2. **検証**: idle 終了 → 自動再起動 → メッセージ受信が動くことを確認
+1. **Step 0**: 1〜2 台を systemd unit へ移行（新規作成）
+2. **Phase 1**: idle 終了 → 自動再起動 → メッセージ受信が動くことを確認
 3. **Phase 2**: 問題なければ全 fleet へ展開
 
 ---
 
-## 3. 実装内容
+## 3. Step 0: systemd 化（operator 作業）
 
-### 3.1 systemd unit への追加（operator 作業）
+**前提**: 現在は spawn-bridge.sh または手動起動で動作している bridge を systemd 管理下に移行する。
 
-bridge-claude2 の systemd unit ファイル（通常 `/etc/systemd/system/bridge-claude2@.service` または類似パス）の `[Service]` セクションに以下を追加:
+### 3.1 participant ごとの環境ファイル生成
 
+```bash
+# 例: bridges-impl の環境ファイルを生成
+cd /home/hatch/app/agent-hub-bridges
+scripts/generate-systemd-env.sh bridges-impl \
+  --workdir ~/app/agent-hub-bridges \
+  --tenant agent-hub
+
+# 生成されるファイル: ~/.agent-hub/systemd/bridges-impl.env
+# 内容確認
+cat ~/.agent-hub/systemd/bridges-impl.env
+```
+
+**生成される内容:**
 ```ini
-[Service]
+BRIDGE_PARTICIPANT=bridges-impl
+BRIDGE_WORKDIR=/home/hatch/app/agent-hub-bridges
+BRIDGE_TENANT=agent-hub
+```
+
+### 3.2 systemd unit ファイルの配置
+
+```bash
+# テンプレートを systemd ディレクトリにコピー
+sudo cp systemd/bridge-claude2@.service.template \
+  /etc/systemd/system/bridge-claude2@bridges-impl.service
+
+# 必要に応じて unit ファイルを編集（User, Group, WorkingDirectory 等）
+sudo vim /etc/systemd/system/bridge-claude2@bridges-impl.service
+
+# systemd に認識させる
+sudo systemctl daemon-reload
+```
+
+### 3.3 既存 bridge の停止
+
+```bash
+# spawn-bridge.sh で起動している bridge プロセスを停止
+# プロセス ID を確認
+pgrep -f "bridge-claude2.*--participant bridges-impl"
+
+# 停止（SIGINT で安全に終了）
+pkill -SIGINT -f "bridge-claude2.*--participant bridges-impl"
+
+# プロセスが終了したことを確認
+pgrep -f "bridge-claude2.*--participant bridges-impl" || echo "停止完了"
+```
+
+### 3.4 systemd 経由での起動
+
+```bash
+# systemd unit で起動
+sudo systemctl start bridge-claude2@bridges-impl
+
+# 状態確認
+sudo systemctl status bridge-claude2@bridges-impl
+
+# ログ確認（agent-hub への接続が成功していることを確認）
+journalctl -u bridge-claude2@bridges-impl -f | grep -E "(connected|registered|listening)"
+
+# 自動起動を有効化（リブート時に自動起動）
+sudo systemctl enable bridge-claude2@bridges-impl
+```
+
+### 3.5 動作確認
+
+```bash
+# メッセージ送信テスト（operator 側で実施）
+# bridge がメッセージを正常に受信・処理することを確認
+
+# リソース使用量確認
+systemctl status bridge-claude2@bridges-impl | grep -E "Memory|CPU"
+
+# プロセス ID 確認（後の再起動検証で使用）
+systemctl show bridge-claude2@bridges-impl -p MainPID
+```
+
+---
+
+## 4. 自動再起動の有効化
+
+**Step 0 で 1〜2 台が systemd 化され、正常動作を確認してから進める。**
+
+### 4.1 systemd unit への追加（operator 作業）
+
+systemd unit ファイルの `[Service]` セクションに以下を追加:
+
+```bash
+sudo vim /etc/systemd/system/bridge-claude2@bridges-impl.service
+```
+
+追加内容:
+```ini
+# 自動再起動設定（idle timeout 後の再起動）
 Restart=always
 RestartSec=3
 ```
@@ -46,33 +142,35 @@ RestartSec=3
 - `Restart=always`: 終了コードに関わらず常に再起動
 - `RestartSec=3`: 再起動までの待機時間（3秒）
 
-### 3.2 適用コマンド（operator 作業）
+**注意**: 上記の設定は既にテンプレート（§3.2）に含まれているため、テンプレートをそのまま使用した場合は追加不要。
+
+### 4.2 適用コマンド（operator 作業）
 
 ```bash
-# unit ファイル編集後
+# unit ファイル編集後（Restart=always を追加した場合）
 sudo systemctl daemon-reload
-sudo systemctl restart bridge-claude2@<instance-name>
+sudo systemctl restart bridge-claude2@bridges-impl
 
 # 状態確認
-sudo systemctl status bridge-claude2@<instance-name>
-journalctl -u bridge-claude2@<instance-name> -f
+sudo systemctl status bridge-claude2@bridges-impl
+journalctl -u bridge-claude2@bridges-impl -f
 ```
 
 ---
 
-## 4. Phase 1: パイロット適用（1〜2 台）
+## 5. Phase 1: パイロット適用（1〜2 台）
 
-### 4.1 対象選定
+### 5.1 対象選定
 - **推奨**: 本番トラフィックが少ない bridge インスタンス 1〜2 台
 - **条件**: 監視しやすく、問題発生時に切り戻しが容易な環境
 
-### 4.2 適用手順
-1. 対象 bridge の systemd unit に §3.1 を追加
+### 5.2 適用手順
+1. 対象 bridge の systemd unit に §4.1 の設定（Restart=always）を追加（テンプレート使用時は既に含まれる）
 2. `daemon-reload` + `restart` で反映
 3. 次の idle timeout（900 秒）まで待機
-4. §5 の検証項目を実施
+4. §6 の検証項目を実施
 
-### 4.3 ロールバック手順（問題発生時）
+### 5.3 ロールバック手順（問題発生時）
 ```bash
 # unit ファイルから Restart=always を削除
 sudo systemctl daemon-reload
@@ -81,9 +179,9 @@ sudo systemctl restart bridge-claude2@<instance-name>
 
 ---
 
-## 5. 検証項目
+## 6. 検証項目
 
-### 5.1 自動再起動の動作確認
+### 6.1 自動再起動の動作確認
 ```bash
 # idle timeout 到達前のプロセス ID を記録
 systemctl show bridge-claude2@<instance-name> -p MainPID
@@ -102,7 +200,7 @@ journalctl -u bridge-claude2@<instance-name> --since "15 minutes ago" | grep -E 
 <timestamp> systemd[1]: Started bridge-claude2@<instance-name>.service.
 ```
 
-### 5.2 メッセージ受信の確認
+### 6.2 メッセージ受信の確認
 ```bash
 # agent-hub から bridge にテストメッセージ送信（operator 側で実施）
 # bridge のログでメッセージ受信・処理が記録されていることを確認
@@ -114,7 +212,7 @@ journalctl -u bridge-claude2@<instance-name> -f | grep -E "(received|processing|
 - 再起動後、agent-hub への接続が復旧
 - 新規メッセージを正常に受信・処理
 
-### 5.3 リソース使用量の監視
+### 6.3 リソース使用量の監視
 ```bash
 # メモリ使用量（再起動前後で大きな変動がないことを確認）
 systemctl status bridge-claude2@<instance-name> | grep Memory
@@ -130,9 +228,9 @@ top -p $(systemctl show bridge-claude2@<instance-name> -p MainPID --value)
 
 ---
 
-## 6. Phase 2: 全 fleet 展開
+## 7. Phase 2: 全 fleet 展開
 
-### 6.1 展開条件
+### 7.1 展開条件
 Phase 1 で以下を全てクリアした場合のみ進める:
 
 - [ ] idle 終了 → 自動再起動が正常に動作
@@ -140,12 +238,12 @@ Phase 1 で以下を全てクリアした場合のみ進める:
 - [ ] リソース使用量に異常な増加なし
 - [ ] 24 時間以上の安定稼働を確認
 
-### 6.2 展開手順
-1. 残りの全 bridge インスタンスに §3.1 を適用
+### 7.2 展開手順
+1. 残りの全 bridge インスタンスを systemd 化（§3）
 2. 一度にすべて再起動せず、**段階的に restart**（例: 10 台ずつ、30 分間隔）
-3. 各バッチで §5.1〜5.3 を簡易確認
+3. 各バッチで §6.1〜6.3 を簡易確認
 
-### 6.3 監視期間
+### 7.3 監視期間
 全 fleet 展開後、**最低 7 日間**の連続監視:
 - 再起動回数の異常増加なし
 - エラーログの増加なし
@@ -153,9 +251,9 @@ Phase 1 で以下を全てクリアした場合のみ進める:
 
 ---
 
-## 7. トラブルシューティング
+## 8. トラブルシューティング
 
-### 7.1 再起動ループが発生
+### 8.1 再起動ループが発生
 **症状**: 3 秒ごとに終了・起動を繰り返す
 
 **原因候補**:
@@ -174,7 +272,7 @@ sudo systemctl start bridge-claude2@<instance-name>
 # 手動起動でエラーを特定
 ```
 
-### 7.2 メモリリーク疑い
+### 8.2 メモリリーク疑い
 **症状**: 再起動ごとにメモリ使用量が増加し、最終的に OOM
 
 **原因候補**:
@@ -186,7 +284,7 @@ sudo systemctl start bridge-claude2@<instance-name>
 2. bridge-claude2 のコードレビュー（warm idle 実装の見直し）
 3. 修正版のリリース後に再度 Phase 1 から実施
 
-### 7.3 agent-hub への接続失敗
+### 8.3 agent-hub への接続失敗
 **症状**: 再起動後、メッセージを受信できない
 
 **原因候補**:
@@ -204,16 +302,18 @@ journalctl -u bridge-claude2@<instance-name> | grep -E "(connect|reconnect|sessi
 
 ---
 
-## 8. 次のステップ
+## 9. 次のステップ
 
-### 8.1 operator への引き継ぎ
+### 9.1 operator への引き継ぎ
 - [ ] 本ドキュメントを operator に共有
 - [ ] Phase 1 の対象インスタンスを選定（operator 判断）
 - [ ] Phase 1 適用のスケジュール調整
 
-### 8.2 bridges 側の準備完了
-- [x] 設計判断取得（@muse 承認）
+### 9.2 bridges 側の準備完了
+- [x] 設計判断取得（@muse 承認・2026-11-30）
 - [x] 適用手順書作成（本ドキュメント）
+- [x] systemd unit テンプレート作成（`systemd/bridge-claude2@.service.template`）
+- [x] 環境ファイル生成スクリプト作成（`scripts/generate-systemd-env.sh`）
 - [x] 検証項目整理
 - [ ] operator 適用完了後、結果を記録
 

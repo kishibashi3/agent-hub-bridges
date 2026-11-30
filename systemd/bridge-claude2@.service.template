@@ -1,0 +1,60 @@
+# bridge-claude2 systemd unit template
+# Usage: 各 instance ごとに unit を作成し、EnvironmentFile で participant 固有の設定を渡す
+#
+# 配置先: /etc/systemd/system/bridge-claude2@<participant>.service
+# 例: /etc/systemd/system/bridge-claude2@bridges-impl.service
+#
+# 起動:
+#   sudo systemctl daemon-reload
+#   sudo systemctl start bridge-claude2@bridges-impl
+#   sudo systemctl enable bridge-claude2@bridges-impl
+#
+# 状態確認:
+#   sudo systemctl status bridge-claude2@bridges-impl
+#   journalctl -u bridge-claude2@bridges-impl -f
+
+[Unit]
+Description=Agent Hub Bridge Claude2 for %i
+Documentation=https://github.com/kishibashi3/agent-hub-bridges
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hatch
+Group=hatch
+WorkingDirectory=/home/hatch
+
+# 環境変数ファイル
+# 1. 全 bridge 共通（GITHUB_PAT）
+EnvironmentFile=/home/hatch/.agent-hub/fleet.env
+# 2. participant 固有の設定（WORKDIR, TENANT 等）
+EnvironmentFile=/home/hatch/.agent-hub/systemd/%i.env
+# 3. グループ別 env（オプション、存在しない場合はスキップ）
+EnvironmentFile=-/home/hatch/.agent-hub/env/%i.env
+
+# bridge 実行
+ExecStart=/home/hatch/.agent-hub/bin/bridge-claude2 \
+  --participant %i \
+  ${BRIDGE_WORKDIR:+--workdir ${BRIDGE_WORKDIR}} \
+  ${BRIDGE_TENANT:+--tenant ${BRIDGE_TENANT}}
+
+# 自動再起動設定（idle timeout 後の再起動）
+Restart=always
+RestartSec=3
+
+# 安全な終了シグナル（claude subprocess の正常終了のため）
+KillSignal=SIGINT
+TimeoutStopSec=30
+
+# リソース制限
+MemoryMax=2G
+CPUQuota=200%
+
+# ログ設定
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bridge-claude2-%i
+
+[Install]
+WantedBy=multi-user.target
