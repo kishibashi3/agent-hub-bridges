@@ -140,6 +140,9 @@ type queryUsage struct {
 	// handleOne がこれを runner.innerHandled に積み、processMessages が次の GetMessages
 	// で同じ ID を skip する (innerhandled.go 参照)。
 	InnerHandledIDs []string
+	// MarkAllObserved は内側の claude が mark_as_read(all=true) を呼んだかどうか。tool_result を
+	// 待たずに立てる (結果を読む前に止められても hub では既読になりうる。claim.go 参照)。
+	MarkAllObserved bool
 	// TerminatedAfterResult は result の後に claude が resultExitLimit 内に終わらず、bridge が
 	// 止めたかどうか (issue #395)。claude の中で動いていた作業も止まっているので、handleOne が
 	// 依頼主に知らせる。
@@ -262,6 +265,8 @@ type claudeRunner struct {
 	// innerHandled は内側 Claude セッションが先回りで返信/既読化した inbound ID 集合 (issue #264)。
 	// nil = guard なし (テスト)。reconnect をまたいで共有する。
 	innerHandled *innerHandledSet
+	// claims は自分側で付けた既読を覚える (claim.go)。
+	claims claimTracker
 	// lastUsedModel は前回の query で実際に使われたモデル名 (issue #463)。
 	// 初回は "" で、query 実行後に stream-json から取得したモデル名が入る。
 	// footer 生成時に cfg.Model よりこちらを優先することで、実際のモデル名を反映する。
@@ -360,6 +365,9 @@ func (r *claudeRunner) query(ctx context.Context, prompt, sessionID string, trac
 
 	// stdin は result イベントまで開放する (hook_callback に control_response を返すため)
 	usage, resultErr := readUntilResult(queryCtx, scanner, stdinPipe, tracker, false)
+	if usage.MarkAllObserved {
+		r.claims.markAllCount.Add(1)
+	}
 
 	// EOF を送って subprocess を自然終了させる
 	stdinPipe.Close()
@@ -749,6 +757,9 @@ func readUntilResult(ctx context.Context, scanner *bufio.Scanner, stdinWriter io
 						usage.SentMessageObserved = true
 					}
 					warnUnexpectedAgentHubTool(block.Name)
+					if isMarkAllAsRead(block.Name, block.Input) {
+						usage.MarkAllObserved = true
+					}
 					if block.Name == sendMessageToolName || block.Name == markAsReadToolName {
 						pending[block.ID] = pendingToolUse{
 							name: block.Name,

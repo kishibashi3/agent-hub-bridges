@@ -8,6 +8,14 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Added — bridge-claude2: 同じ handle の別の bridge が先に取った便を claude に渡さない (issue #497、段階 1)
+
+hub の `mark_as_read` が返す `newly_marked` が false なら渡さない。
+- 自分側が付けた既読 (limit 復帰時の便、内側の claude の `mark_as_read(all=true)`) は区別して従来どおり渡す
+- `newly_marked` を返さない hub、`mark_as_read` がエラーのときは従来どおり渡す
+- スラッシュコマンドは対象外
+- agent-hub-sdk を更新 (3 module)。bridge-codex2 / bridge-tmux の動作は変わらない
+
 ### Fixed — systemd: tenant / model / display-name が渡らない、停止手順が直接起動の bridge に当たらない
 
 - `generate-systemd-env.sh --tenant` は bridge が読まない `BRIDGE_TENANT` を書いていた。`AGENT_HUB_TENANT` に変更 (指定すると fleet.env より優先される)

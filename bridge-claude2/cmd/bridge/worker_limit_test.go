@@ -39,6 +39,8 @@ type mockHub struct {
 	inbox []string
 	// thread は get_thread が返すテキスト。空なら他の tool と同じ "ok" を返す。
 	thread string
+	// markReply は mark_as_read が message_id ごとに返すテキスト。無ければ "ok" を返す。
+	markReply map[string]string
 }
 
 func newMockHub(t *testing.T) *mockHub {
@@ -77,6 +79,12 @@ func newMockHub(t *testing.T) *mockHub {
 				text = "[]"
 				if len(h.inbox) > 0 {
 					text, h.inbox = h.inbox[0], h.inbox[1:]
+				}
+			}
+			if req.Params.Name == "mark_as_read" {
+				id, _ := req.Params.Arguments["message_id"].(string)
+				if v, ok := h.markReply[id]; ok {
+					text = v
 				}
 			}
 			if req.Params.Name == "get_thread" && h.thread != "" {
