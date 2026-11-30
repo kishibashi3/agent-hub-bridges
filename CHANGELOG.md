@@ -8,6 +8,13 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — bridge-claude2: warm idle タイマーが発火しない / 発火しても終わらない (issue #483)
+
+空の inbox の safety-net poll でも idle タイマーを戻していたため発火せず、発火しても再接続して終わらなかった。修正は 47d84ee。
+- SSE ループでは便を処理したときだけリセットする。limit 休眠明けのリセットは残す
+- `errIdleTimeout` を `runWorker` で検出して終了する
+- テスト追加: `runworker_idle_test.go` (6 ケース)
+
 ### Added — bridge-claude2: detach ファイルの自動削除機能 (issue #424)
 
 便を出し終わった (`.notified` がある) detach ファイルを指定日数経過後に自動削除する。
