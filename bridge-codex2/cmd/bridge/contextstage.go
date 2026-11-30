@@ -33,6 +33,8 @@ const (
 	contextStageLast contextStage = "last"
 	// contextStageThread は段 2 (同じ鎖の前の便を hub から引いて添える、issue #340、threadctx.go)。
 	contextStageThread contextStage = "thread"
+	// contextStageRoot は段 3 (鎖の root ごとに engine セッションを resume する、issue #341)。
+	contextStageRoot contextStage = "root"
 )
 
 // defaultContextStage は env 未指定時の段。
@@ -45,11 +47,11 @@ func resolveContextStage() (contextStage, error) {
 		return defaultContextStage, nil
 	}
 	switch s := contextStage(v); s {
-	case contextStageNone, contextStageLast, contextStageThread:
+	case contextStageNone, contextStageLast, contextStageThread, contextStageRoot:
 		return s, nil
 	default:
-		return "", fmt.Errorf("%s %q: must be one of %q, %q, %q", contextStageEnv, v,
-			contextStageNone, contextStageLast, contextStageThread)
+		return "", fmt.Errorf("%s %q: must be one of %q, %q, %q, %q", contextStageEnv, v,
+			contextStageNone, contextStageLast, contextStageThread, contextStageRoot)
 	}
 }
 
@@ -62,7 +64,7 @@ func logContextStage(stage contextStage, threadCfg threadContextConfig) {
 			"env", contextStageEnv)
 	}
 	slog.Info("context stage selected", "stage", string(stage), "env", contextStageEnv)
-	if stage == contextStageThread {
+	if stage == contextStageThread || stage == contextStageRoot {
 		logThreadContextConfig(threadCfg)
 	}
 }

@@ -396,14 +396,33 @@ func handleOne(
 	slog.Info("← message",
 		"msg_id", msg.ID, "from", msg.Sender, "body_preview", truncate(msg.Body, 120))
 
+	// issue #341: 段 3 なら root を取得して runner.currentRootResult を設定。
+	// fall back 条件に引っかかった場合は段 2 と同じ動作 (文脈を添えるが resume しない)。
+	if cfg.ContextStage == contextStageRoot {
+		result := resolveRootSession(ctx, client, msg, runner.rootStore)
+		runner.currentRootResult = &result
+		// fall back 時は runner.currentRootResult を nil にして、buildArgs() が新規セッションを選ぶようにする
+		if result.Outcome == rootOutcomeFallbackStage2 {
+			runner.currentRootResult = nil
+		}
+	}
+
 	// issue #340: 段 2 なら同じ鎖の前の便を hub から引いて添える。失敗したら添えずに処理する
 	// (添えた / 添えなかったは fetchThreadContext が固定キーで 1 行ログに出す)。
+	// 段 3 でも、文脈を添える。
 	var threadCtx string
-	if cfg.ContextStage == contextStageThread {
+	if cfg.ContextStage == contextStageThread || cfg.ContextStage == contextStageRoot {
 		threadCtx = fetchThreadContext(ctx, client, msg, cfg.ThreadContext).Text
 	}
 	prompt := formatPrompt("@"+cfg.User, msg, cfg.GitHubFooter, threadCtx, time.Now())
 	_, err := runPromptReport(ctx, client, runner, msg, prompt, cfg, tracker, journal, nil, false)
+
+	// issue #341: 段 3 なら query() の後に対応表を更新する。
+	// runPromptReport() の中で query() が呼ばれて runner.lastUsage が設定されるので、それを使う。
+	if cfg.ContextStage == contextStageRoot && runner.currentRootResult != nil && runner.rootStore != nil {
+		updateRootSessionAfterQuery(runner, msg)
+	}
+
 	return err
 }
 
@@ -641,4 +660,40 @@ func runGracefulDrain(
 		saveCursor(cfg.stateKey(), cursor)
 	}
 	slog.Info("[drain] graceful drain completed")
+}
+
+// updateRootSessionAfterQuery は段 3 (issue #341) で query() の後に対応表を更新する。
+// - session ID を記録 (新規セッションの場合、codex は session ID を出力するが、現状取得していない。
+//   TODO: readOutput() で session ID を抽出する処理を追加する)
+// - 累積 token を加算
+// - LastCompletedMsg を更新 (正常完了の場合のみ)
+func updateRootSessionAfterQuery(runner *codexRunner, msg agenthub.Message) {
+	if runner.currentRootResult == nil || runner.rootStore == nil {
+		return
+	}
+
+	rootID := runner.currentRootResult.RootID
+	entry := runner.rootStore.get(rootID)
+
+	// token を加算 (codex は token usage を出力しないため、基本的に 0)
+	// TODO: prompt の長さから概算する、または codex の出力から抽出する
+	inputTokens := runner.lastUsage.InputTokens
+	outputTokens := runner.lastUsage.OutputTokens
+	entry.CumulativeTokens += inputTokens + outputTokens
+
+	// LastUsedAt を更新
+	entry.LastUsedAt = time.Now()
+
+	// 正常完了の場合、LastCompletedMsg を更新
+	if !runner.lastUsage.IsError {
+		entry.LastCompletedMsg = msg.ID
+	}
+
+	// session ID を更新 (TODO: 現状は空のまま。readOutput() で session ID を抽出する処理を追加する)
+	// entry.SessionID = ...
+
+	runner.rootStore.update(rootID, entry)
+	if err := runner.rootStore.save(); err != nil {
+		slog.Warn("root session store: failed to save", "err", err)
+	}
 }
