@@ -8,6 +8,14 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — stop-bridge.sh が bridge-claude2 に当たらない、spawn-bridge.sh の例の tenant
+
+- `stop-bridge.sh --participant`: 検索が `agent-hub-bridge-claude --participant` にしか当たらず、bridge-claude2 / bridge-codex2 が動いていても「no running process found」のまま inventory の更新と dead marker の削除に進んでいた。検索を直し、同じ handle の bridge が複数あればすべてに SIGTERM を送る
+- systemd 管理の bridge は止めず、`systemctl stop` を案内して終了コード 1 で終わる
+- kill に失敗したときは inventory と dead marker を変えず、終了コード 1 で終わる
+- `stop-bridge.sh --dead` の対象は従来どおり Python 版 (agent-hub-bridge-claude) だけ
+- `spawn-bridge.sh` と docs の例から `--tenant agent-hub` を外した (fleet.env の tenant を使う)
+
 ### Fixed — systemd: tenant / model / display-name が渡らない、停止手順が直接起動の bridge に当たらない
 
 - `generate-systemd-env.sh --tenant` は bridge が読まない `BRIDGE_TENANT` を書いていた。`AGENT_HUB_TENANT` に変更 (指定すると fleet.env より優先される)

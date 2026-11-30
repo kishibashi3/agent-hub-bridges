@@ -6,7 +6,7 @@
 #
 # 例:
 #   scripts/spawn-bridge.sh ntv-jira --workdir ~/projects/ntv-tools
-#   scripts/spawn-bridge.sh bridges-impl --tenant agent-hub
+#   scripts/spawn-bridge.sh bridges-impl --workdir ~/app/agent-hub-bridges
 #
 # 環境変数の読み込み順序:
 #   1. ~/.agent-hub/fleet.env               全 bridge 共通（GITHUB_PAT 等）
@@ -43,7 +43,7 @@ usage: $0 <participant> [bridge options...]
 
 例:
   $0 ntv-jira --workdir ~/projects/ntv-tools
-  $0 bridges-impl --tenant agent-hub
+  $0 bridges-impl --workdir ~/app/agent-hub-bridges
 
 環境変数で起動する bridge の種類を変更できます:
   BRIDGE_TYPE=bridge-codex2 $0 codex-impl

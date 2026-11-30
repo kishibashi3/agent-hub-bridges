@@ -44,7 +44,7 @@ client + `anyio` + `python-dotenv` is always installed.
 ```bash
 # 標準起動（自動で適切な env を読み込む）
 scripts/spawn-bridge.sh ntv-jira --workdir ~/projects/ntv-tools
-scripts/spawn-bridge.sh bridges-impl --tenant agent-hub
+scripts/spawn-bridge.sh bridges-impl --workdir ~/app/agent-hub-bridges
 
 # 別の bridge タイプを起動
 BRIDGE_TYPE=bridge-codex2 scripts/spawn-bridge.sh codex-impl

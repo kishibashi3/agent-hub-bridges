@@ -8,6 +8,16 @@
 # --dead モード:
 #   circuit breaker が書いた /tmp/agent-hub-bridge-*.dead マーカーを検索し、
 #   対応するプロセスを kill して inventory を更新する (issue #82)。
+#   このマーカーを書くのは Python 版の bridge (agent-hub-bridge-claude) なので、
+#   同じ handle で動く bridge-claude2 等は止めない。
+#
+# 対象: agent-hub-bridge-claude / bridge-claude2 / bridge-codex2。
+#   -participant / --participant / -p / --user 等の書き方の違いは問わない。
+#   同じ handle の bridge が複数あれば (二重起動・tenant 違い) すべて止める。
+#   SIGTERM を送るだけで終了は待たない (drain が処理中のターンを待つことがある)。
+#
+# systemd 管理の bridge (bridge-*@<handle>.service) は、kill しても Restart=always で
+# 戻るので止めない。systemctl stop を案内して終了コード 1 で終わる。
 #
 # 環境変数:
 #   BRIDGE_INVENTORY   inventory ファイルの絶対パス (省略時は AGENT_HUB_ROLES から自動検出)
@@ -80,6 +90,33 @@ _validate_handle() {
 }
 
 # ---------------------------------------------------------------------------
+# helper: handle の bridge を管理している systemd unit 名を出す (なければ何も出さない)
+# RestartSec の待ち中はプロセスが無いので、unit の状態も見る。
+# ---------------------------------------------------------------------------
+_systemd_unit() {
+    local h="$1" p t unit state
+    shift
+    for p in "$@"; do
+        unit=$(grep -oE "bridge-[a-z0-9]+@${h}\.service" "/proc/${p}/cgroup" 2>/dev/null | head -1 || true)
+        if [[ -n "$unit" ]]; then
+            echo "$unit"
+            return 0
+        fi
+    done
+    command -v systemctl >/dev/null 2>&1 || return 0
+    for t in bridge-claude2 bridge-codex2; do
+        unit="${t}@${h}.service"
+        state=$(systemctl show "$unit" -p ActiveState --value 2>/dev/null || true)
+        case "$state" in
+            active|activating|reloading|deactivating)
+                echo "$unit"
+                return 0
+                ;;
+        esac
+    done
+}
+
+# ---------------------------------------------------------------------------
 # helper: bridge を 1 件停止して inventory を更新する
 # ---------------------------------------------------------------------------
 _stop_one() {
@@ -89,18 +126,43 @@ _stop_one() {
     # handle の形式検証 (sed injection 防止)
     _validate_handle "$handle" || return 1
 
-    # pgrep で PID を取得 (末尾スペースで部分一致を防ぐ)
-    local PID=""
-    PID=$(pgrep -f "agent-hub-bridge-claude --participant ${handle} " | head -1 || true)
+    local names='agent-hub-bridge-claude|bridge-claude2|bridge-codex2'
+    [[ "$mode" == "dead" ]] && names='agent-hub-bridge-claude'
 
-    if [[ -z "$PID" ]]; then
+    # 先頭から当てる: 引数にこの文字列を含むだけの別プロセス (shell / claude) を除く。
+    # 名前の直後は flag に限る: detach / detach-run 等のサブコマンドを除く。
+    local pattern="^([^ ]*/)?(python[0-9.]* )?([^ ]*/)?(${names})(@[^ ]+)? (-.* )?--?(participant|p|user)[ =]${handle}( |\$)"
+    local pids=() p
+    while read -r p; do
+        pids+=("$p")
+    done < <(pgrep -f -- "$pattern" || true)
+    local PID="${pids[*]:-}"
+
+    if [[ "$mode" != "dead" ]]; then
+        local unit
+        unit=$(_systemd_unit "$handle" ${pids[@]+"${pids[@]}"})
+        if [[ -n "$unit" ]]; then
+            echo "error: @${handle} は systemd 管理です (${unit}, pid=${PID:-none})。kill しても再起動されるので止めません" >&2
+            echo "       sudo systemctl stop ${unit}" >&2
+            echo "       再起動だけなら: sudo systemctl restart ${unit}" >&2
+            return 1
+        fi
+    fi
+
+    if [[ ${#pids[@]} -eq 0 ]]; then
         echo "info: @${handle} — no running process found" >&2
     else
-        if kill "$PID" 2>/dev/null; then
-            echo "killed @${handle} (pid=${PID})" >&2
-        else
-            echo "warning: kill failed for @${handle} (pid=${PID})" >&2
-        fi
+        local failed=0
+        for p in "${pids[@]}"; do
+            if kill "$p" 2>/dev/null; then
+                echo "sent SIGTERM to @${handle} (pid=${p})" >&2
+            elif ps -p "$p" >/dev/null 2>&1; then
+                echo "error: kill failed for @${handle} (pid=${p})" >&2
+                failed=1
+            fi
+        done
+        # 止められていないのに inventory と dead marker を片付けない
+        [[ $failed -eq 0 ]] || return 1
     fi
 
     # inventory 更新 (BRIDGE_INVENTORY が有効な場合のみ)

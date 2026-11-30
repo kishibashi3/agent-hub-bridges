@@ -61,7 +61,7 @@
 ```bash
 # scripts/spawn-bridge.sh を使う（自動で適切な env を読み込む）
 scripts/spawn-bridge.sh ntv-jira --workdir ~/projects/ntv-tools
-scripts/spawn-bridge.sh bridges-impl --tenant agent-hub
+scripts/spawn-bridge.sh bridges-impl --workdir ~/app/agent-hub-bridges
 ```
 
 #### 手動起動
