@@ -60,6 +60,10 @@ const (
 	defaultInboxPollInterval = 30 * time.Second
 )
 
+// errIdleTimeout は warm idle タイムアウトによる正常終了を示す sentinel error (issue #483)。
+// runWorker はこのエラーを受け取ると reconnect せずに exit する。
+var errIdleTimeout = errors.New("idle timeout reached")
+
 // resetIdleTimer はアイドルタイマーをリセットする (issue #453)。
 // timer が nil の場合は何もしない。メッセージ処理後に呼び出す。
 func resetIdleTimer(timer *time.Timer, timeout time.Duration) {
@@ -131,6 +135,11 @@ func runWorker(ctx context.Context, cfg *config, mcpConfigPath string) {
 		}
 
 		if err != nil {
+			// issue #483: idle timeout は正常終了なので reconnect せずに exit する
+			if errors.Is(err, errIdleTimeout) {
+				slog.Info("runWorker: idle timeout — exiting normally")
+				return
+			}
 			// issue #185: 再接続成功後 (established=true) は accumulated failures をリセットしてから
 			// 今回のエラーを 1 としてカウントする。TCP idle timeout などで session が切れても
 			// backoff が累積しないようにする。
@@ -278,6 +287,7 @@ func runHubSession(
 	// startup catchup: bridge 起動時に未読メッセージを処理する (issue #98)
 	// issue #268: 休眠中 (reconnect 後) は inbox を読まない。
 	if sleeping, _, _ := sleeper.state(); !sleeping {
+		oldTS := cursor.TS
 		cursor, err = startupCatchup(
 			ctx, cfg, client,
 			runner, cursor,
@@ -286,8 +296,10 @@ func runHubSession(
 		if err != nil {
 			slog.Warn("runHubSession: startup catchup error (continuing)", "err", err)
 		}
-		// issue #453: startup catchup でメッセージを処理したらアイドルタイマーをリセット
-		resetIdleTimer(idleTimer, cfg.IdleTimeout)
+		// issue #483 修正: startup catchup でメッセージを処理した場合のみタイマーをリセット
+		if cursor.TS != oldTS {
+			resetIdleTimer(idleTimer, cfg.IdleTimeout)
+		}
 	}
 
 	// --- SSE push 駆動ループ (issue #218, #234) ---
@@ -334,7 +346,7 @@ func runHubSession(
 			// issue #369: 先頭 (limit に当たった便) は MarkAsRead 済みなので markedRead で渡す。
 			cursor = processMessages(ctx, cfg, client, runner, router, cursor,
 				tracker, gapTracker, journal, sleeper, deferred, markedRead, "[limit-resume]")
-			// issue #453: limit resume でメッセージを処理したため idle タイマーをリセット
+			// issue #483 修正: limit resume でメッセージを処理した場合のみタイマーをリセット
 			if len(deferred) > 0 {
 				resetIdleTimer(idleTimer, cfg.IdleTimeout)
 			}
@@ -346,8 +358,6 @@ func runHubSession(
 			if sleeping, _, _ := sleeper.state(); sleeping {
 				continue // deferred 処理中に再度 limit → もう一度休眠
 			}
-			// issue #453: deferred 処理でメッセージを処理したらアイドルタイマーをリセット
-			resetIdleTimer(idleTimer, cfg.IdleTimeout)
 			// fall through: hub の未読を取りに行く
 		} else {
 			// push / safety-net poll / SIGTERM / idle timeout を待つ
@@ -371,7 +381,8 @@ func runHubSession(
 				slog.Info("runHubSession: idle timeout reached — shutting down gracefully",
 					"timeout_s", cfg.IdleTimeout.Seconds())
 				runGracefulDrain(client, runner, cfg, cursor, tracker, journal, selfHandle, sleeper)
-				return cursor, true, nil // エラーではなく正常終了
+				// issue #483: sentinel error を返して runWorker が reconnect せずに exit するようにする
+				return cursor, true, errIdleTimeout
 			}
 		}
 
@@ -391,8 +402,10 @@ func runHubSession(
 
 		cursor = processMessages(ctx, cfg, client, runner, router, cursor,
 			tracker, gapTracker, journal, sleeper, msgs, nil, "runHubSession")
-		// issue #453: メッセージを処理したらアイドルタイマーをリセット
-		resetIdleTimer(idleTimer, cfg.IdleTimeout)
+		// issue #483 修正: メッセージがあった場合のみタイマーをリセット（空の inbox ではリセットしない）
+		if len(msgs) > 0 {
+			resetIdleTimer(idleTimer, cfg.IdleTimeout)
+		}
 	}
 }
 
