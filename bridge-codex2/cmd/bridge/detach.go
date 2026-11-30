@@ -325,7 +325,7 @@ func pendingDetachNotices(dir string, now time.Time) []detachNotice {
 func supervisorLost(rec detachRecord, now time.Time) string {
 	if rec.SupervisorPID <= 0 {
 		started, err := time.Parse(time.RFC3339Nano, rec.StartedAt)
-		if err != nil || now.Sub(started) > detachStartGrace {
+		if err != nil || time.Now().Sub(started) > detachStartGrace {
 			return "見届け役 (detach-run) を起動できなかった"
 		}
 		return ""
