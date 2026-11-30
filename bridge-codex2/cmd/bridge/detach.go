@@ -341,7 +341,9 @@ func supervisorLost(rec detachRecord, now time.Time) string {
 		// 開始時刻を取れなかった record は、その pid のコマンドラインが自分の見届け役かで判定する。
 		// 判定しないと、pid が再利用されたとき「走行中」のまま便が出ない (#422)。
 		// exec の途中で cmdline が空または親の argv のままの場合があるため、上限つきで待つ (#466)。
-		deadline := now.Add(100 * time.Millisecond)
+		// deadline は time.Now() 基準 (引数 now 基準だと、前の record 処理で時間が過ぎると
+		// 後の record は 1 回読みに戻る)。
+		deadline := time.Now().Add(100 * time.Millisecond)
 		for time.Now().Before(deadline) {
 			if isDetachSupervisor(rec.SupervisorPID, rec.ID) {
 				return ""
