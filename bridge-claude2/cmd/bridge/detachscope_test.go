@@ -77,6 +77,29 @@ func TestDetach_ScopeFailure_RunsAndWarns(t *testing.T) {
 	}
 }
 
+// 停止コマンドは XDG_RUNTIME_DIR 込みで表示する (system unit の bridge の中では未設定のため)。
+func TestDescribeDetachScope_StopCommand(t *testing.T) {
+	for _, tc := range []struct{ env, want string }{
+		{"", fmt.Sprintf("/run/user/%d", os.Getuid())},
+		{"/custom/run", "/custom/run"},
+	} {
+		t.Setenv("XDG_RUNTIME_DIR", tc.env)
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintln(w, "ok")
+		w.Close()
+		got := describeDetachScope(r, "x1")
+		r.Close()
+		want := "unit: agent-hub-detach-x1.scope (stop with: XDG_RUNTIME_DIR=" + tc.want +
+			" systemctl --user stop agent-hub-detach-x1.scope)\n"
+		if got != want {
+			t.Errorf("env %q: got %q want %q", tc.env, got, want)
+		}
+	}
+}
+
 // 無効時は scope の行を出さず、pipe の env も fd も処理に引き継がない。
 func TestDetach_ScopeOff_NoLineAndNoPipeLeak(t *testing.T) {
 	dir := setDetachEnv(t)
