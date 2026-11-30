@@ -46,7 +46,10 @@ bridge-claude2 は `AGENT_HUB_WARM_IDLE=900s` で idle timeout 後にプロセ�
 cd /home/hatch/app/agent-hub-bridges
 scripts/generate-systemd-env.sh bridges-impl \
   --workdir ~/app/agent-hub-bridges \
-  --tenant agent-hub
+  --model <start-fleet の -model の値> \
+  --display-name '<start-fleet の -display-name の値>'
+# tenant は fleet.env の AGENT_HUB_TENANT を使う。別の tenant に接続するときだけ
+# --tenant <name> を付ける (fleet.env より優先される)。
 
 # 生成されるファイル: ~/.agent-hub/systemd/bridges-impl.env
 # 内容確認
@@ -57,8 +60,16 @@ cat ~/.agent-hub/systemd/bridges-impl.env
 ```ini
 BRIDGE_PARTICIPANT=bridges-impl
 BRIDGE_WORKDIR=/home/hatch/app/agent-hub-bridges
-BRIDGE_TENANT=agent-hub
+AGENT_HUB_MODEL=<model>
+BRIDGE_DISPLAY_NAME="<display name>"
 ```
+
+--tenant を付けたときは `AGENT_HUB_TENANT=<name>` も入る。
+
+**注意:**
+- 再生成はファイルを上書きする。手で足した行 (`ENABLE_PERSISTENT_TASK_COMPLETION_MARKER` 等) は消えるので、先に控える。
+- model と display-name は直接起動から自動では引き継がれない。停止前に `pgrep -af 'bridge-claude2.*-participant'` で今の引数を控える。
+- `BRIDGE_DISPLAY_NAME` は、§3.2 の unit に `--display-name` がないと効かない。古いテンプレートから作った unit は置き換える。
 
 ### 3.2 systemd unit ファイルの配置
 
@@ -77,15 +88,21 @@ sudo systemctl daemon-reload
 ### 3.3 既存 bridge の停止
 
 ```bash
-# spawn-bridge.sh で起動している bridge プロセスを停止
-# プロセス ID を確認
-pgrep -f "bridge-claude2.*--participant bridges-impl"
+# 直接起動 (spawn-bridge.sh / start-fleet) の bridge を停止する。
+# fleet は -participant、spawn-bridge.sh は --participant で起動するので両方に当てる。
+# ^ から書くのは、引数にこの文字列を含むだけの別プロセス (shell / claude) に当てないため。
+participant=bridges-impl
+pattern="^([^ ]*/)?bridge-claude2(@[^ ]+)? (.* )?--?(participant|p|user)[ =]${participant}( |\$)"
 
-# 停止（SIGINT で安全に終了）
-pkill -SIGINT -f "bridge-claude2.*--participant bridges-impl"
+# 1. 確認。ここで何も出なければ停止済みとは限らない。ps で bridge が無いことを確かめてから進む
+pgrep -af -- "$pattern"
 
-# プロセスが終了したことを確認
-pgrep -f "bridge-claude2.*--participant bridges-impl" || echo "停止完了"
+# 2. 停止（SIGINT で drain してから終了）
+pkill -SIGINT -f -- "$pattern"
+
+# 3. 終了を待つ。drain は処理中のターンを待つので、すぐには消えないことがある
+while pgrep -f -- "$pattern" >/dev/null; do sleep 2; done
+ps -eo pid,args | grep '[b]ridge-claude2' | grep -- "$participant" || echo "停止完了"
 ```
 
 ### 3.4 systemd 経由での起動

@@ -2,10 +2,10 @@
 # generate-systemd-env.sh — participant ごとの systemd EnvironmentFile を生成
 #
 # 使い方:
-#   scripts/generate-systemd-env.sh <participant> [--workdir <path>] [--tenant <name>]
+#   scripts/generate-systemd-env.sh <participant> [--workdir <path>] [--tenant <name>] [--model <model>] [--display-name <text>]
 #
 # 例:
-#   scripts/generate-systemd-env.sh bridges-impl --workdir ~/app/agent-hub-bridges --tenant agent-hub
+#   scripts/generate-systemd-env.sh bridges-impl --workdir ~/app/agent-hub-bridges --model claude-opus-4-5 --display-name "Bridges"
 #   scripts/generate-systemd-env.sh ntv-jira --workdir ~/projects/ntv-tools
 #
 # 生成先: ~/.agent-hub/systemd/<participant>.env
@@ -16,16 +16,25 @@ set -euo pipefail
 
 SYSTEMD_ENV_DIR="${SYSTEMD_ENV_DIR:-$HOME/.agent-hub/systemd}"
 
+# EnvironmentFile の二重引用符値に入れる (" と \ を escape、改行は不可)
+quote_env() {
+    local v="$1"
+    [[ "$v" == *$'\n'* ]] && die "value must not contain a newline"
+    v="${v//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    printf '"%s"' "$v"
+}
+
 log() { echo "[generate-systemd-env] $*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
 
 # 引数チェック
 if [[ $# -lt 1 ]]; then
     cat >&2 <<EOF
-usage: $0 <participant> [--workdir <path>] [--tenant <name>]
+usage: $0 <participant> [--workdir <path>] [--tenant <name>] [--model <model>] [--display-name <text>]
 
 例:
-  $0 bridges-impl --workdir ~/app/agent-hub-bridges --tenant agent-hub
+  $0 bridges-impl --workdir ~/app/agent-hub-bridges --model claude-opus-4-5 --display-name "Bridges"
   $0 ntv-jira --workdir ~/projects/ntv-tools
 
 生成先: $SYSTEMD_ENV_DIR/<participant>.env
@@ -44,6 +53,8 @@ fi
 # オプション解析
 workdir=""
 tenant=""
+model=""
+display_name=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -55,6 +66,16 @@ while [[ $# -gt 0 ]]; do
         --tenant)
             [[ $# -lt 2 ]] && die "--tenant requires an argument"
             tenant="$2"
+            shift 2
+            ;;
+        --model)
+            [[ $# -lt 2 ]] && die "--model requires an argument"
+            model="$2"
+            shift 2
+            ;;
+        --display-name)
+            [[ $# -lt 2 ]] && die "--display-name requires an argument"
+            display_name="$2"
             shift 2
             ;;
         *)
@@ -72,6 +93,18 @@ if [[ -n "$workdir" ]]; then
     fi
     # 絶対パスに変換
     workdir=$(cd "$workdir" && pwd)
+fi
+
+# tenant / model の形式検証 (env ファイルに別の行や引用符を混ぜない)
+for v in "$tenant" "$model"; do
+    if [[ -n "$v" && ! "$v" =~ ^[][a-zA-Z0-9._:/@-]+$ ]]; then
+        die "invalid value: '${v}'"
+    fi
+done
+
+display_name_line=""
+if [[ -n "$display_name" ]]; then
+    display_name_line="BRIDGE_DISPLAY_NAME=$(quote_env "$display_name")"
 fi
 
 # 出力ディレクトリ作成
@@ -93,8 +126,14 @@ BRIDGE_PARTICIPANT=${participant}
 # Workdir (optional)
 ${workdir:+BRIDGE_WORKDIR=${workdir}}
 
-# Tenant (optional)
-${tenant:+BRIDGE_TENANT=${tenant}}
+# Tenant (optional: 未指定なら fleet.env の AGENT_HUB_TENANT が使われる)
+${tenant:+AGENT_HUB_TENANT=${tenant}}
+
+# Model (optional: 未指定なら claude の既定)
+${model:+AGENT_HUB_MODEL=${model}}
+
+# Display name (optional: unit が --display-name に渡す)
+${display_name_line}
 EOF
 
 chmod 600 "$env_file"
@@ -102,6 +141,8 @@ chmod 600 "$env_file"
 log "env file created: $env_file"
 log "workdir: ${workdir:-<not set>}"
 log "tenant: ${tenant:-<not set>}"
+log "model: ${model:-<not set>}"
+log "display-name: ${display_name:-<not set>}"
 
 echo
 echo "Next steps:"
