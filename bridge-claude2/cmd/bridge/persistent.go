@@ -152,6 +152,10 @@ func runPersistentTask(
 	// 上流メッセージに含まれる可能性がある完了マーカー指示を削除して、UUID の混在を防ぐ
 	initialPrompt = cleanInitialPrompt(initialPrompt)
 
+	// issue #395: detach で切り離した処理の便を、この依頼主のセッションに返すため
+	// (handleOne は runPromptReport を通らないので、ここでも載せる)
+	ctx = withInbound(ctx, msg.Sender, msg.ID)
+
 	// 環境変数から設定を読み取る（テスト時に t.Setenv で変更可能にするため）
 	maxTurns := getPersistentMaxTurns()
 	timeBudget := getPersistentTimeBudget()
@@ -160,6 +164,14 @@ func runPersistentTask(
 	// issue #252: 完了マーカー機能は SDK 仕様確定まで feature flag で無効化
 	var taskUUID, marker string
 	markerEnabled := enableCompletionMarker()
+
+	// issue #393: 返信も既読化もせずにターンを終えたら Stop フックで 1 回だけ差し戻す。
+	// 完了マーカーが有効な間は、返信前の途中ターンや返信済みの後続ターンまで差し戻してしまうので載せない
+	// (返信の確認は query ごとで、ターンをまたいで引き継がれない)。
+	queryCtx := ctx
+	if !markerEnabled {
+		queryCtx = withReplyCheck(ctx, msg.ID, msg.Sender)
+	}
 
 	if markerEnabled {
 		taskUUID = generateTaskUUID()
@@ -238,7 +250,7 @@ func runPersistentTask(
 		}
 
 		// runner.query を呼び出して claude に問い合わせ
-		usage, err := runner.query(ctx, prompt, msg.Sender, tracker)
+		usage, err := runner.query(queryCtx, prompt, msg.Sender, tracker)
 		// issue #267: telemetry span は query 成否に関わらず emit する
 		emitSpan(msg.ID, cfg.Model, usage)
 		// issue #264: inner session が他の inbound に返信/既読化した場合、次の GetMessages で
