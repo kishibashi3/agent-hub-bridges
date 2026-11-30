@@ -153,6 +153,13 @@ func TestDetach_LostSupervisor_ChildStillRunning(t *testing.T) {
 	gate := filepath.Join(tmp, "gate")
 	started := filepath.Join(tmp, "started")
 	rec := startDetach(t, dir, "--", fmt.Sprintf("touch '%s'; while [ ! -e '%s' ]; do sleep 0.05; done", started, gate))
+
+	// テスト終了時に子プロセスを確実に停止する (issue #474)
+	// プロセスグループ全体に SIGKILL を送り、エラーは無視する（すでに終了済みの可能性）
+	defer func() {
+		_ = syscall.Kill(-rec.SupervisorPID, syscall.SIGKILL)
+	}()
+
 	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
 	// 見届け役が処理を起動する前に kill すると、グループには見届け役しか居ない。
 	// 処理が動き出したのを見てから kill する。

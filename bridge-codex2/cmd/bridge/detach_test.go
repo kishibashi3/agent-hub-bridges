@@ -150,6 +150,13 @@ func TestDetach_LostSupervisor_ChildStillRunning(t *testing.T) {
 	dir := setDetachEnv(t)
 	gate := filepath.Join(t.TempDir(), "gate")
 	rec := startDetach(t, dir, "--", fmt.Sprintf("while [ ! -e '%s' ]; do sleep 0.05; done", gate))
+
+	// テスト終了時に子プロセスを確実に停止する (issue #474)
+	// プロセスグループ全体に SIGKILL を送り、エラーは無視する（すでに終了済みの可能性）
+	defer func() {
+		_ = syscall.Kill(-rec.SupervisorPID, syscall.SIGKILL)
+	}()
+
 	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
 	if st, ok := readStartTime(rec.SupervisorPID); !ok || st != rec.SupervisorStart {
 		t.Fatalf("supervisor start time = %d,%v; record has %d", st, ok, rec.SupervisorStart)
