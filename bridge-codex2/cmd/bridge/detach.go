@@ -341,13 +341,12 @@ func supervisorLost(rec detachRecord, now time.Time) string {
 		// 開始時刻を取れなかった record は、その pid のコマンドラインが自分の見届け役かで判定する。
 		// 判定しないと、pid が再利用されたとき「走行中」のまま便が出ない (#422)。
 		// exec の途中で cmdline が空または親の argv のままの場合があるため、上限つきで待つ (#466)。
-		deadline := now.Add(100 * time.Millisecond)
-		for now.Before(deadline) {
+		deadline := time.Now().Add(100 * time.Millisecond)
+		for time.Now().Before(deadline) {
 			if isDetachSupervisor(rec.SupervisorPID, rec.ID) {
 				return ""
 			}
 			time.Sleep(10 * time.Millisecond)
-			now = time.Now()
 		}
 		return "見届け役 (detach-run) が終了の記録を書かずに消えた (pid は別のプロセスが再利用)"
 	}
