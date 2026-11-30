@@ -152,7 +152,7 @@ func TestDetach_LostSupervisor_ChildStillRunning(t *testing.T) {
 	tmp := t.TempDir()
 	gate := filepath.Join(tmp, "gate")
 	started := filepath.Join(tmp, "started")
-	rec := startDetach(t, dir, "--", fmt.Sprintf("touch '%s'; SECONDS=0; while [ $SECONDS -lt 30 ] && [ ! -e '%s' ]; do sleep 0.05; done", started, gate))
+	rec := startDetach(t, dir, "--", fmt.Sprintf("touch '%s'; while [ ! -e '%s' ]; do sleep 0.05; done", started, gate))
 	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
 	// テスト終了時に子プロセスのプロセスグループを確実に停止する。
 	// gate ファイル経由の正常終了が失敗した場合のフォールバック。
@@ -407,7 +407,7 @@ func TestFormatPrompt_HasDetachGuidance(t *testing.T) {
 func TestDetachNotice_LostSupervisor_SaysJobMayStillRun(t *testing.T) {
 	dir := setDetachEnv(t)
 	gate := filepath.Join(t.TempDir(), "gate")
-	rec := startDetach(t, dir, "--", fmt.Sprintf("SECONDS=0; while [ $SECONDS -lt 30 ] && [ ! -e '%s' ]; do sleep 0.05; done", gate))
+	rec := startDetach(t, dir, "--", fmt.Sprintf("while [ ! -e '%s' ]; do sleep 0.05; done", gate))
 	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
 	if err := syscall.Kill(rec.SupervisorPID, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
