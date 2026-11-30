@@ -728,8 +728,6 @@ func resolveReapLeftovers(flagSet, flagVal bool) (bool, error) {
 	return v, nil
 }
 
-// resolveIdleTimeout は IDLE_TIMEOUT_SECONDS env を解決する (issue #453)。
-// 優先順位: IDLE_TIMEOUT_SECONDS env > 900s (default = 15 分)
 // resolveDetachRetentionDays は AGENT_HUB_DETACH_RETENTION_DAYS env を解決する (issue #424)。
 // 優先順位: AGENT_HUB_DETACH_RETENTION_DAYS env > 7 (default)
 func resolveDetachRetentionDays() (int, error) {
