@@ -262,6 +262,7 @@ func TestDetachNotice_ReadsLogFromDetachDir(t *testing.T) {
 		t.Errorf("body should contain real output:\n%s", body)
 	}
 }
+
 // #475: 期限切れ後でも必ず 1 回は cmdline を読み直す。
 func TestSupervisorLost_ExpiredDeadlineStillReadsCmdline(t *testing.T) {
 	rec := detachRecord{
