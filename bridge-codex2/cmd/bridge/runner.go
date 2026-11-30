@@ -93,10 +93,19 @@ type codexRunner struct {
 	autoReply *autoReplyLimiter
 	// innerReplied は内側 codex が先回りで返信した inbound ID 集合 (issue #336 #4)。
 	innerReplied *innerRepliedSet
+	// rootStore は段 3 (issue #341) の root → sessionEntry 対応表。段 3 以外では nil。
+	rootStore *rootSessionStore
+	// currentRootResult は段 3 で現在処理中のメッセージの root session 情報。
+	// query() の前に設定され、query() の後に対応表更新で参照される。
+	currentRootResult *rootSessionResult
+	// lastUsage は最後に query() で得られた usage。段 3 の対応表更新で使う。
+	lastUsage queryUsage
 }
 
 // newCodexRunner は codexRunner を生成する。
-// 段が last のときだけ、CODEX_HOME 内の marker file が存在すれば hasSession = true で初期化する。
+// 段が last または root のときに継続処理を初期化する。
+// - last: CODEX_HOME 内の marker file が存在すれば hasSession = true
+// - root: rootSessionStore を読み込む
 func newCodexRunner(cfg *config) *codexRunner {
 	marker := filepath.Join(cfg.CodexHomeDir, sessionMarkerFile)
 	r := &codexRunner{
@@ -109,6 +118,14 @@ func newCodexRunner(cfg *config) *codexRunner {
 		slog.Info("runner: context stage " + string(cfg.ContextStage) + " — every message starts a new codex session")
 		return r
 	}
+
+	// 段 3: rootSessionStore を読み込む
+	if cfg.ContextStage == contextStageRoot {
+		r.rootStore = loadRootSessionStore(cfg.CodexHomeDir)
+		return r
+	}
+
+	// 段 last: marker file を確認
 	if _, err := os.Stat(marker); err == nil {
 		r.hasSession = true
 		slog.Info("runner: previous session detected — will resume with --last", "marker", marker)
@@ -190,6 +207,9 @@ func (r *codexRunner) query(ctx context.Context, prompt, _ string, tracker *acti
 	// stdout (JSONL) を読み取りながら activity tracking を行う
 	usage := r.readOutput(queryCtx, stdoutPipe, tracker)
 
+	// issue #341: 段 3 の対応表更新のため、usage を記録する (エラー時も記録する)。
+	r.lastUsage = usage
+
 	if err := cmd.Wait(); err != nil {
 		usage.IsError = true
 		slog.Error("runner: codex subprocess exited with error", "pid", pid, "err", err)
@@ -204,21 +224,29 @@ func (r *codexRunner) query(ctx context.Context, prompt, _ string, tracker *acti
 	slog.Info("runner: codex subprocess finished", "pid", pid)
 
 	// 成功: 次回から resume を使えるようにする (段 last のみ)
-	if r.continuesSession() {
+	if r.cfg.ContextStage == contextStageLast {
 		r.markSessionExists()
 	}
 
 	return usage, nil
 }
 
-// continuesSession は codex のセッションを便をまたいで継続する段 (last) かを返す。
+// continuesSession は codex のセッションを便をまたいで継続する段 (last / root) かを返す。
 func (r *codexRunner) continuesSession() bool {
-	return r.cfg.ContextStage == contextStageLast
+	return r.cfg.ContextStage == contextStageLast || r.cfg.ContextStage == contextStageRoot
 }
 
-// buildArgs は段と hasSession に応じて codex CLI 引数を組み立てる。
+// buildArgs は段と session 状態に応じて codex CLI 引数を組み立てる。
+// - 段 3 (root): currentRootResult.SessionID があれば resume
+// - 段 last: hasSession があれば resume --last
+// - それ以外: 新規セッション (exec)
 func (r *codexRunner) buildArgs() []string {
-	if r.continuesSession() && r.hasSession {
+	// 段 3: rootStore から SessionID を取得
+	if r.cfg.ContextStage == contextStageRoot && r.currentRootResult != nil && r.currentRootResult.SessionID != "" {
+		return r.buildResumeArgsForRoot(r.currentRootResult.SessionID)
+	}
+	// 段 last: hasSession があれば --last で resume
+	if r.cfg.ContextStage == contextStageLast && r.hasSession {
 		return r.buildResumeArgs()
 	}
 	return r.buildExecArgs()
@@ -254,6 +282,26 @@ func (r *codexRunner) buildExecArgs() []string {
 func (r *codexRunner) buildResumeArgs() []string {
 	args := []string{
 		"exec", "resume", "--last",
+		"--dangerously-bypass-approvals-and-sandbox",
+		"--skip-git-repo-check",
+		"--json",
+	}
+	if r.cfg.Model != "" {
+		args = append(args, "-m", r.cfg.Model)
+	}
+	args = append(args, "-") // stdin からプロンプトを読む
+	return args
+}
+
+// buildResumeArgsForRoot は段 3 (root) 用の resume 引数を組み立てる。
+//
+//	codex exec resume <session_id> --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --json [-m <model>] -
+//
+// 指定された session_id で resume する。resume サブコマンドは -C / --add-dir をサポートしないが、
+// cmd.Dir で workdir を指定するため問題なし。
+func (r *codexRunner) buildResumeArgsForRoot(sessionID string) []string {
+	args := []string{
+		"exec", "resume", sessionID,
 		"--dangerously-bypass-approvals-and-sandbox",
 		"--skip-git-repo-check",
 		"--json",

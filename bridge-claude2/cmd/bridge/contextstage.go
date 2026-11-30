@@ -34,6 +34,8 @@ const (
 	contextStageLast contextStage = "last"
 	// contextStageThread は段 2 (同じ鎖の前の便を hub から引いて添える、issue #340、threadctx.go)。
 	contextStageThread contextStage = "thread"
+	// contextStageRoot は段 3 (鎖の root ごとに engine セッションを resume する、issue #341)。
+	contextStageRoot contextStage = "root"
 )
 
 // defaultContextStage は env 未指定時の段。
@@ -46,11 +48,11 @@ func resolveContextStage() (contextStage, error) {
 		return defaultContextStage, nil
 	}
 	switch s := contextStage(v); s {
-	case contextStageNone, contextStageLast, contextStageThread:
+	case contextStageNone, contextStageLast, contextStageThread, contextStageRoot:
 		return s, nil
 	default:
-		return "", fmt.Errorf("%s %q: must be one of %q, %q, %q", contextStageEnv, v,
-			contextStageNone, contextStageLast, contextStageThread)
+		return "", fmt.Errorf("%s %q: must be one of %q, %q, %q, %q", contextStageEnv, v,
+			contextStageNone, contextStageLast, contextStageThread, contextStageRoot)
 	}
 }
 
@@ -64,15 +66,15 @@ func logContextStage(requested contextStage, threadCfg threadContextConfig) {
 	}
 	slog.Info("context stage selected",
 		"stage", string(effectiveContextStage(requested)), "requested", string(requested), "env", contextStageEnv)
-	if requested == contextStageThread {
+	if requested == contextStageThread || requested == contextStageRoot {
 		logThreadContextConfig(threadCfg)
 	}
 }
 
 // effectiveContextStage は claude2 が実際に動く段を返す。last は段 1 (none) に読み替える。
 func effectiveContextStage(requested contextStage) contextStage {
-	if requested == contextStageThread {
-		return contextStageThread
+	if requested == contextStageThread || requested == contextStageRoot {
+		return requested
 	}
 	return contextStageNone
 }

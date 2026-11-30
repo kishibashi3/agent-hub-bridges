@@ -595,10 +595,18 @@ func handleOne(
 	slog.Info("← message",
 		"msg_id", msg.ID, "from", msg.Sender, "body_preview", truncate(msg.Body, 120))
 
+	// issue #341: 段 3 なら root を取得して runner.currentRootResult を設定。
+	// fall back 条件に引っかかった場合は段 2 と同じ動作 (文脈を添える)。
+	if cfg.ContextStage == contextStageRoot {
+		result := resolveRootSession(ctx, client, msg, runner.rootStore)
+		runner.currentRootResult = &result
+	}
+
 	// issue #340: 段 2 なら同じ鎖の前の便を hub から引いて添える。失敗したら添えずに処理する
 	// (添えた / 添えなかったは fetchThreadContext が固定キーで 1 行ログに出す)。
+	// 段 3 でも、文脈を添える。
 	var threadCtx string
-	if cfg.ContextStage == contextStageThread {
+	if cfg.ContextStage == contextStageThread || cfg.ContextStage == contextStageRoot {
 		threadCtx = fetchThreadContext(ctx, client, msg, cfg.ThreadContext).Text
 	}
 	// issue #463: footer を query ごとに動的に生成し、実際のモデル名を反映する
@@ -631,6 +639,12 @@ func handleOne(
 		}
 		sendAutoErrorReply(ctx, client, runner, journal, msg, fmt.Sprint(err))
 	}
+
+	// issue #341: 段 3 なら query() の後に対応表を更新する (err の有無に関わらず token を記録)。
+	if cfg.ContextStage == contextStageRoot && runner.currentRootResult != nil && runner.rootStore != nil {
+		updateRootSessionAfterQuery(runner, msg, err)
+	}
+
 	return err
 }
 
@@ -1052,4 +1066,35 @@ func runGracefulDrain(
 		saveCursor(cfg.stateKey(), cursor)
 	}
 	slog.Info("[drain] graceful drain completed")
+}
+
+// updateRootSessionAfterQuery は段 3 (issue #341) で query() の後に対応表を更新する。
+// - 累積 token を加算
+// - LastCompletedMsg を更新 (正常完了の場合のみ)
+// - claude2 は resume 自体が無いため、SessionID は常に空
+func updateRootSessionAfterQuery(runner *claudeRunner, msg agenthub.Message, queryErr error) {
+	if runner.currentRootResult == nil || runner.rootStore == nil {
+		return
+	}
+
+	rootID := runner.currentRootResult.RootID
+	entry := runner.rootStore.get(rootID)
+
+	// token を加算
+	inputTokens := runner.lastUsage.InputTokens
+	outputTokens := runner.lastUsage.OutputTokens
+	entry.CumulativeTokens += inputTokens + outputTokens
+
+	// LastUsedAt を更新
+	entry.LastUsedAt = time.Now()
+
+	// 正常完了の場合、LastCompletedMsg を更新
+	if queryErr == nil {
+		entry.LastCompletedMsg = msg.ID
+	}
+
+	runner.rootStore.update(rootID, entry)
+	if err := runner.rootStore.save(); err != nil {
+		slog.Warn("root session store: failed to save", "err", err)
+	}
 }

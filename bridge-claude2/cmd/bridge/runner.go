@@ -266,6 +266,13 @@ type claudeRunner struct {
 	// 初回は "" で、query 実行後に stream-json から取得したモデル名が入る。
 	// footer 生成時に cfg.Model よりこちらを優先することで、実際のモデル名を反映する。
 	lastUsedModel string
+	// rootStore は段 3 (issue #341) の root → sessionEntry 対応表。段 3 以外では nil。
+	// claude2 は resume 自体が無いため、SessionID は常に空で、累積 token の記録のみに使う。
+	rootStore *rootSessionStore
+	// currentRootResult は段 3 で現在処理中のメッセージの root session 情報。
+	currentRootResult *rootSessionResult
+	// lastUsage は最後に query() で得られた usage。段 3 の対応表更新で使う。
+	lastUsage queryUsage
 }
 
 // newClaudeRunner は claudeRunner を生成する。
@@ -280,13 +287,18 @@ func newClaudeRunner(cfg *config, mcpConfigPath string) *claudeRunner {
 	if mgr != nil {
 		slog.Info("runner: GitHub App IAT mode enabled")
 	}
-	return &claudeRunner{
+	r := &claudeRunner{
 		cfg:           cfg,
 		mcpConfigPath: mcpConfigPath,
 		iatMgr:        mgr,
 		autoReply:     newAutoReplyLimiter(autoReplyCooldown),
 		innerHandled:  newInnerHandledSet(),
 	}
+	// issue #341: 段 3 の場合は rootSessionStore を読み込む
+	if cfg.ContextStage == contextStageRoot {
+		r.rootStore = loadRootSessionStore(cfg.Participant, cfg.Tenant)
+	}
+	return r
 }
 
 // restart は on-demand モードでは no-op。
@@ -384,6 +396,8 @@ func (r *claudeRunner) query(ctx context.Context, prompt, sessionID string, trac
 	if usage.Model != "" {
 		r.lastUsedModel = usage.Model
 	}
+	// issue #341: 段 3 の対応表更新のため、usage を記録する
+	r.lastUsage = usage
 	return usage, resultErr
 }
 
