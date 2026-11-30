@@ -8,6 +8,15 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — bridge-claude2: systemd 管理下の bridge が restart / idle 終了すると detach の処理も止まる (issue #502)
+
+detach の見届け役が、処理を起動する前に自分を `systemd --user` の scope (`agent-hub-detach-<id>.scope`) に移す。
+- bridge の unit (KillMode 等) は変えない。claude はこれまでどおり unit と一緒に止まる
+- 動作の変化: bridge の unit を stop しても detach の処理は止まらない (`systemctl --user stop` で個別に止める)
+- unit の memory.max / cpu.max と同じ値を scope ごとに付ける
+- 移せないときは従来どおり走らせ、detach の表示と処理の出力に warning を出す。`AGENT_HUB_DETACH_SCOPE=off` で無効
+- systemd で起動していない環境 (macOS 等) と bridge-codex2 の動作は変わらない
+
 ### Fixed — bridge-claude2: 内側の `mark_as_read(all=true)` で別の bridge の便が消える / 二重に渡る (issue #497)
 
 内側の claude の `mark_as_read(all=true)` を PreToolUse フックで deny する。`message_id` / `message_ids` の指定は従来どおり使える。

@@ -106,7 +106,10 @@ hit its timeout, a background Agent) stops with it. The bridge therefore:
 2. offers `"$AGENT_HUB_BRIDGE_BIN" detach [-name <label>] -- '<command>'` (the prompt
    tells the peer about it). It starts a supervisor with `setsid` outside claude's process
    tree and returns at once. A single string runs with `bash -c`; two or more words run
-   as argv;
+   as argv. On a host booted with systemd, the supervisor first moves itself into a
+   `systemd --user` scope (`agent-hub-detach-<id>.scope`), so a restart / idle exit / stop of
+   the bridge unit does not stop the job (issue #502). See
+   [`docs/idle-restart-rollout.md`](../docs/idle-restart-rollout.md) §4.3;
 3. checks the spool (`$AGENT_HUB_JOURNAL_DIR/detached/<tenant>__<participant>/`, default
    `~/.agent-hub/journals/...`) every 5 s. For each job that ended — **any exit code,
    a signal, a start failure, or a supervisor that disappeared (`LOST`)** — it wakes claude

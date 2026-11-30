@@ -17,6 +17,8 @@ func TestMain(m *testing.M) {
 	if code, ok := runSubcommand(os.Args[1:]); ok {
 		os.Exit(code)
 	}
+	// テストから実ホストの systemd に scope を作らない (作るテストは自分で on にする)。
+	os.Setenv(detachScopeEnv, "off")
 	os.Exit(m.Run())
 }
 
