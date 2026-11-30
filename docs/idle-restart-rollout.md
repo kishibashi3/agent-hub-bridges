@@ -199,6 +199,23 @@ sudo systemctl status bridge-claude2@bridges-impl
 journalctl -u bridge-claude2@bridges-impl -f
 ```
 
+### 4.3 restart / idle 終了と detach の処理（#502）
+
+unit は `KillMode=control-group`（未指定時の既定）のまま使う。unit が止まると bridge と claude は止まるが、detach の見届け役と処理は bridge とは別の `agent-hub-detach-<id>.scope`（user manager の transient scope）で走り続け、起動し直した bridge が完了の便を出す。
+
+```bash
+export XDG_RUNTIME_DIR=/run/user/$(id -u)      # bridge と同じユーザーで実行する
+loginctl show-user "$(id -un)" -p Linger       # 前提: Linger=yes
+systemctl --user list-units 'agent-hub-detach-*'   # 走行中の detach
+systemctl --user stop 'agent-hub-detach-<id>.scope'  # 個別に止める
+```
+
+- **bridge の unit を stop / disable しても detach の処理は止まらない。** 止めたいときは上の stop を使う。止めた bridge が起動するまで便は出ない。
+- memory.max / cpu.max は bridge の unit と同じ値を scope ごとに付ける（bridge とは共有しない）。
+- user manager に繋がらない等で移せなかったときは、`detach` の表示と処理の出力に warning が出る。その処理は従来どおり unit と一緒に止まる。
+- 配置前の binary で起動した detach は scope に移らない。配置のための restart の前に、走行中の detach が無いことを確認する。
+- 無効にするには bridge の env に `AGENT_HUB_DETACH_SCOPE=off`。
+
 ---
 
 ## 5. Phase 1: パイロット適用（1〜2 台）
