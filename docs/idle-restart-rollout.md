@@ -121,7 +121,33 @@ journalctl -u bridge-claude2@bridges-impl -f | grep -E "(connected|registered|li
 sudo systemctl enable bridge-claude2@bridges-impl
 ```
 
-### 3.5 動作確認
+### 3.5 start-fleet から外す
+
+systemd に移した participant は `/home/hatch/app/start-fleet-claude2.sh` の `run` 行を消す。残すと、fleet のサービス（`agent-hub-fleet-claude2.service`、user unit）の再起動時に直接起動と systemd の 2 本が動き、同じ便を両方が処理する（#496）。
+
+```bash
+participant=bridges-impl
+grep -nE "^run[[:space:]]+${participant}[[:space:]]" /home/hatch/app/start-fleet-claude2.sh
+# 出た行を消す。何も出なければ対応不要
+```
+
+ファイルを書き換えても稼働中の fleet には影響しない。次に fleet のサービスを再起動したときに効く。
+
+### 3.6 直接起動への切り戻し
+
+systemd 側で問題が出たときは、unit を止めてから直接起動に戻す。止まる前に起動すると二重になる。
+
+```bash
+participant=bridges-impl
+sudo systemctl disable --now "bridge-claude2@${participant}"
+
+# inactive (または failed) になってから進む。Restart=always でも stop した unit は再起動しない
+systemctl is-active "bridge-claude2@${participant}"
+```
+
+その後、§3.5 で消した `run` 行を start-fleet に戻す。**fleet のサービスを再起動すると、そこに載る全 bridge が止まって起動し直す**ので、再起動の時期は operator が決める。再起動するまで、この participant は止まったままになる。
+
+### 3.7 動作確認
 
 ```bash
 # メッセージ送信テスト（operator 側で実施）
