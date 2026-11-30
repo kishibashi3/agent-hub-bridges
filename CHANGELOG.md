@@ -12,7 +12,7 @@ changes between minor versions are possible until `v1.0.0`.
 
 detach の見届け役が、処理を起動する前に自分を `systemd --user` の scope (`agent-hub-detach-<id>.scope`) に移す。
 - bridge の unit (KillMode 等) は変えない。claude はこれまでどおり unit と一緒に止まる
-- 動作の変化: bridge の unit を stop しても detach の処理は止まらない (`systemctl --user stop` で個別に止める)
+- 動作の変化: bridge の unit を stop しても detach の処理は止まらない (`XDG_RUNTIME_DIR=/run/user/<uid> systemctl --user stop 'agent-hub-detach-<id>.scope'` で個別に止める)
 - unit の memory.max / cpu.max と同じ値を scope ごとに付ける
 - 移せないときは従来どおり走らせ、detach の表示と処理の出力に warning を出す。`AGENT_HUB_DETACH_SCOPE=off` で無効
 - systemd で起動していない環境 (macOS 等) と bridge-codex2 の動作は変わらない
