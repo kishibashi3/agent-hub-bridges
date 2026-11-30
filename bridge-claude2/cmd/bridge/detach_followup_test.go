@@ -262,13 +262,14 @@ func TestDetachNotice_ReadsLogFromDetachDir(t *testing.T) {
 		t.Errorf("body should contain real output:\n%s", body)
 	}
 }
+
 // #475: 期限切れ後でも必ず 1 回は cmdline を読み直す。
 func TestSupervisorLost_ExpiredDeadlineStillReadsCmdline(t *testing.T) {
 	rec := detachRecord{
-		ID:             "test-id",
-		SupervisorPID:  os.Getpid(), // test process 自身の pid（readStartTime が成功する）
+		ID:              "test-id",
+		SupervisorPID:   os.Getpid(), // test process 自身の pid（readStartTime が成功する）
 		SupervisorStart: 0,           // StartZero の枝をテスト
-		StartedAt:      time.Now().UTC().Format(time.RFC3339Nano),
+		StartedAt:       time.Now().UTC().Format(time.RFC3339Nano),
 	}
 
 	// mock: 1 回目は false（見届け役ではない）、2 回目以降は true（見届け役）を返す
@@ -298,59 +299,13 @@ func TestSupervisorLost_ExpiredDeadlineStillReadsCmdline(t *testing.T) {
 	}
 }
 
-// #475: 修正前のループで、期限切れ後に読み直さないケースを再現する。
-func TestSupervisorLost_OldLoopFailsAfterDeadline(t *testing.T) {
-	rec := detachRecord{
-		ID:             "test-id",
-		SupervisorPID:  os.Getpid(),
-		SupervisorStart: 0,
-		StartedAt:      time.Now().UTC().Format(time.RFC3339Nano),
-	}
-
-	// 修正前のループを再現
-	oldLoop := func(rec detachRecord) string {
-		deadline := time.Now().Add(100 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			if isDetachSupervisorFunc(rec.SupervisorPID, rec.ID) {
-				return ""
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		return "見届け役 (detach-run) が終了の記録を書かずに消えた (pid は別のプロセスが再利用)"
-	}
-
-	// mock: 1 回目は false、2 回目以降は true
-	calls := 0
-	mockIsDetachSupervisor := func(pid int, id string) bool {
-		calls++
-		if calls == 1 {
-			time.Sleep(110 * time.Millisecond)
-			return false
-		}
-		return true
-	}
-
-	orig := isDetachSupervisorFunc
-	isDetachSupervisorFunc = mockIsDetachSupervisor
-	t.Cleanup(func() { isDetachSupervisorFunc = orig })
-
-	// 修正前のループでは「消えた」になる（読み直さない）
-	lost := oldLoop(rec)
-	if lost == "" {
-		t.Error("修正前のループは期限切れ後に読み直さない: want lost")
-	}
-	if calls != 1 {
-		t.Errorf("修正前のループの呼び出し回数 = %d, want 1", calls)
-	}
-}
-
 // #475: ずっと外れる場合は「消えた」を返す（無限に待たない）。
 func TestSupervisorLost_AlwaysFalseReturnsLost(t *testing.T) {
 	rec := detachRecord{
-		ID:             "test-id",
-		SupervisorPID:  os.Getpid(),
+		ID:              "test-id",
+		SupervisorPID:   os.Getpid(),
 		SupervisorStart: 0,
-		StartedAt:      time.Now().UTC().Format(time.RFC3339Nano),
+		StartedAt:       time.Now().UTC().Format(time.RFC3339Nano),
 	}
 
 	// mock: 常に false を返す
