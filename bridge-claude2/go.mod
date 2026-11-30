@@ -5,7 +5,7 @@ go 1.25.0
 require (
 	github.com/google/uuid v1.6.0
 	github.com/kishibashi3/agent-hub-bridges/packages/github-client v0.0.0
-	github.com/kishibashi3/agent-hub-sdk/go v0.0.0-20261129025621-9a057306d53b
+	github.com/kishibashi3/agent-hub-sdk/go v0.0.0-20261130114056-7774615023c1
 	go.opentelemetry.io/otel v1.44.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.44.0
 	go.opentelemetry.io/otel/sdk v1.44.0

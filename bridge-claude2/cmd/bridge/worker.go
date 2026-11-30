@@ -492,12 +492,16 @@ func processMessages(
 		// 同一メッセージが返ってきて二重 dispatch が発生する。
 		// cursor check が secondary guard として機能するが、in-memory cursor は
 		// reconnect でリセットされるため、server-side の既読状態を先に確定させる。
-		if err := client.MarkAsRead(ctx, msg.ID); err != nil {
-			slog.Warn(logPrefix+": pre-process mark_as_read failed; cursor will guard on retry",
-				"msg_id", msg.ID, "err", err)
+		// 同じ handle の別の bridge が先に取った便は渡さない (claim.go)。
+		if !claimMessage(ctx, client, &runner.claims, msg, markedRead[msg.ID], logPrefix) {
+			continue
 		}
 
+		markAllBefore := runner.claims.markAllCount.Load()
 		handleErr := handleOne(ctx, client, runner, msg, cfg, tracker, journal)
+		if runner.claims.markAllCount.Load() != markAllBefore {
+			runner.claims.addOwn(msgs[i+1:])
+		}
 		if lim := asLimitError(handleErr); lim != nil {
 			// issue #268: limit 到達 → このメッセージと残りを deferred にして休眠する。
 			deferred := append([]agenthub.Message{msg}, msgs[i+1:]...)
@@ -1060,12 +1064,16 @@ func runGracefulDrain(
 
 	// Step 3: compact 中に届いたメッセージを処理
 	slog.Info("[drain] processing messages received during compact", "count", len(pending))
-	for _, msg := range pending {
+	for i, msg := range pending {
 		// issue #176 準拠: MarkAsRead を handleOne 前に呼ぶ
-		if err := client.MarkAsRead(drainCtx, msg.ID); err != nil {
-			slog.Warn("[drain] mark_as_read failed", "msg_id", msg.ID, "err", err)
+		if !claimMessage(drainCtx, client, &runner.claims, msg, false, "[drain]") {
+			continue
 		}
+		markAllBefore := runner.claims.markAllCount.Load()
 		err := handleOne(drainCtx, client, runner, msg, cfg, tracker, journal)
+		if runner.claims.markAllCount.Load() != markAllBefore {
+			runner.claims.addOwn(pending[i+1:])
+		}
 		if lim := asLimitError(err); lim != nil {
 			// issue #268: drain 中に limit 到達 — 残りも同じく失敗するので打ち切る (auto 返信なし)
 			slog.Warn("[drain] limit reached during drain — stopping (no auto-reply)",
