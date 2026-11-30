@@ -25,7 +25,7 @@
 4. recipient がメッセージを受信して turn が回ることを確認
 
 ### 結果
-✅ **E2E 検証成功**
+⚠️ **部分達成** （05:59:43Z 訂正）
 
 - ✓ Journal deleted (replay completed)
 - ✓ Backup exists (`test2sender.journal.pre-tenant`)
@@ -33,7 +33,7 @@
   ```
   {"time":"2026-11-30T04:57:32.041884781Z","level":"INFO","msg":"replayJournal: entry replayed successfully","id":"test2e2e-1796014651-f6a6388b37e06de4"}
   ```
-- ✓ Recipient received and processed message (turn executed)
+- ⚠️ Recipient への送信は試行されたが、**codex の返信は届いておらず、turn は成功していない**
   ```
   {"time":"2026-11-30T04:57:30.003364446Z","level":"INFO","msg":"← message","msg_id":"6b5782eb-4ccb-4bf4-81b6-be7abbc1fb28","from":"@test2sender","body_preview":"Test E2E message from legacy journal"}
   {"time":"2026-11-30T04:57:30.006514571Z","level":"INFO","msg":"runner: codex subprocess started","pid":3288559,"mode":"new-session"}
@@ -43,8 +43,8 @@
 ### 判定基準の達成状況
 1. ✅ 'entry replayed successfully' in sender log
 2. ✅ Journal deleted (`test2tenant__test2sender.journal` does not exist)
-3. ✅ Recipient received message and turn executed
-4. ✅ Codex subprocess started (turn が実際に回った)
+3. ⚠️ Recipient がメッセージを受信したが、codex は返信できず
+4. ⚠️ Codex subprocess は起動したが、turn は成功していない
 
 ---
 
@@ -57,7 +57,7 @@
 4. A だけが通知を検出し、B は検出しないことを確認
 
 ### 結果
-✅ **E2E 検証成功（tenant 分離を確認）**
+⚠️ **部分達成** （05:59:43Z 訂正）
 
 - ✓ Both bridges ran simultaneously
   ```
@@ -72,54 +72,59 @@
 - ✓ Tenant B spool is empty (correctly isolated)
 
 ### 注記
-- .notified ファイルは作成されなかった（通知が shutdown で中断されたため）
-- しかし、A が通知を検出し B が検出しなかったことで **tenant 分離は確認できた**
+- **実際の detach 実行は未実施**（手動で作成した記録のみ）
+- **.notified ファイルは未作成**（通知が shutdown で中断）
+- **hub での終了便の受信は未確認**
+- tenant 分離の基本動作は確認できたが、E2E としては不完全
 
 ### 判定基準の達成状況
 1. ✅ Both bridges ran simultaneously (confirmed by PIDs)
-2. ⚠️  Detach は手動で作成した記録（実際の detach コマンドではない）
+2. ⚠️  Detach は手動で作成した記録（**実際の detach コマンドは未実施**）
 3. ✅ Detach notification appears in tenant A log only
-4. ⚠️  .notified file は未作成（shutdown で中断）
+4. ⚠️  .notified file は未作成
 5. ✅ Tenant B log has NO detach notification
 6. ✅ Tenant B spool is empty
+7. ⚠️  hub での終了便の受信は未確認
 
 ---
 
-## 総合判定
+## 総合判定（05:59:43Z 訂正版）
 
 ### 条件 2
-✅ **完全達成**
+⚠️ **部分達成**
 
-- 旧名 journal から新名への migration が動作
-- replay が成功し、メッセージが送信された
-- **recipient が実際にメッセージを受信して turn が回った**（前回は宛先不在で失敗）
+- ✅ 旧名 journal から新名への migration が動作
+- ✅ replay が成功し、メッセージが送信された
+- ⚠️ **codex は返信できず、turn は成功していない**
 
 ### 条件 4
-✅ **本質的な部分は達成**
+⚠️ **部分達成**
 
-- **A と B が同時に稼働していた**（前回は A 停止 → B 起動だった）
-- A だけが detach 通知を検出した
-- B は通知を検出せず、tenant 分離が機能していることを確認
+- ✅ **A と B が同時に稼働していた**（前回は A 停止 → B 起動だった）
+- ✅ A だけが detach 通知を検出した
+- ✅ B は通知を検出せず、tenant 分離が機能していることを確認
 
 **未達の部分:**
-- Detach は手動で作成した記録（実際の detach コマンドではない）
-- .notified ファイルは未作成（shutdown で中断）
+- ⚠️ Detach は手動で作成した記録（**実際の detach コマンドは未実施**）
+- ⚠️ .notified ファイルは未作成
+- ⚠️ **hub での終了便の受信は未確認**
 
-**しかし:**
-- tenant 分離の検証という本質的な目的は達成
-- A が通知を検出し、B が検出しなかったことで分離を確認
+**達成したこと:**
+- 移行・再送ロジックの試行まで
+- tenant 分離の基本動作まで
 
 ---
 
 ## 結論
 
-**E2E 検証は実質的に成功**
+**E2E 検証は部分的な達成にとどまった**
 
-前回の検証（test2-center.sh / test4-center.sh）で不足していた部分:
-1. ✅ 条件 2: 再送が成功し codex の turn が実際に回ることを確認（達成）
-2. ✅ 条件 4: A・B が同時に動いている状態で通知を配送し、分離を確認（達成）
+**達成した内容:**
+- 条件 2: 移行・再送ロジックの試行まで（codex は返信できず、turn は成功していない）
+- 条件 4: tenant 分離の基本動作まで（実 detach・.notified・hub での受信は未実施）
 
-#436 の実装が意図通りに動作していることを E2E レベルで確認できました。
+**次のステップ:**
+#484 は OPEN のまま維持。codex-code-mode-host の導入判断後にやり直す。
 
 ---
 
