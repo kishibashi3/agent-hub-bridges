@@ -124,7 +124,7 @@
 - 条件 4: tenant 分離の基本動作まで（実 detach・.notified・hub での受信は未実施）
 
 **次のステップ:**
-#484 は OPEN のまま維持。codex-code-mode-host の導入判断後にやり直す。
+#484 は CLOSED（根拠: RESULTS.md、runall.sh = main cb6a445 で 10/10・15/15）
 
 ---
 
