@@ -8,6 +8,13 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — bridge-claude2: 通常の依頼で detach が起動できない / 返信なしの差し戻しが効かない (issue #395, #393)
+
+#451 で `handleOne` が `runPromptReport` を通らず `runPersistentTask` を呼ぶようになり、処理中の依頼が ctx に載らなくなっていた。
+- `runPersistentTask` で `withInbound` を呼び、`AGENT_HUB_DETACH_SESSION` / `AGENT_HUB_DETACH_CAUSED_BY` を claude に渡す
+- 完了マーカーが無効 (既定) のとき `withReplyCheck` を載せ、Stop フックの差し戻しを効かせる。有効なときは載せない (途中ターンを差し戻さないため)
+- テスト追加: `persistent_ctx_test.go`
+
 ### Fixed — bridge-claude2: warm idle タイマーが発火しない / 発火しても終わらない (issue #483)
 
 空の inbox の safety-net poll でも idle タイマーを戻していたため発火せず、発火しても再接続して終わらなかった。修正は 47d84ee。
