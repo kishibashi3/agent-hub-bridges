@@ -1,0 +1,38 @@
+# Environment file examples for bridge-claude2 systemd instances
+# Location: /etc/agent-hub/bridges/<participant>.env
+
+# ============================================
+# /etc/agent-hub/bridges/planner.env
+# ============================================
+WORKDIR=/home/hatch/app/agent-hub-roles-kaz/planner
+DISPLAY_NAME=Planner — task breakdown and dispatch
+MODEL=claude-opus-4-5
+
+# ============================================
+# /etc/agent-hub/bridges/operator.env
+# ============================================
+WORKDIR=/home/hatch/app/agent-hub-roles-kaz/operator
+DISPLAY_NAME=Operator — operations
+MODEL=claude-sonnet-4-5
+
+# ============================================
+# /etc/agent-hub/bridges/researcher.env
+# ============================================
+WORKDIR=/home/hatch/app/agent-hub-roles-kaz/researcher
+DISPLAY_NAME=Researcher — investigation and analysis
+MODEL=claude-sonnet-4-5
+
+# ============================================
+# /etc/agent-hub/bridges/bridges-impl.env
+# ============================================
+WORKDIR=/home/hatch/app/agent-hub-bridges
+DISPLAY_NAME=Bridges-Impl — bridge development
+MODEL=claude-sonnet-4-5
+
+# ============================================
+# Template for all 17 current bridges
+# ============================================
+# Generate from start-fleet-claude2.sh:
+#   grep '^run ' /home/hatch/app/start-fleet-claude2.sh | \
+#   awk '{print "# " $2 "\nWORKDIR=" $3 "\nDISPLAY_NAME=\"" substr($0, index($0,$4)) "\"\n"}' | \
+#   sed 's/-model /MODEL=/' | sed 's/ &//'

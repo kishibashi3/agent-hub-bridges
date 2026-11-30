@@ -1,0 +1,56 @@
+# bridge-claude2@.service
+# systemd unit template for bridge-claude2 instances
+#
+# Usage:
+#   1. Copy this to /etc/systemd/system/bridge-claude2@.service
+#   2. Create environment files in /etc/agent-hub/bridges/
+#   3. Enable: sudo systemctl enable bridge-claude2@planner
+#   4. Start: sudo systemctl start bridge-claude2@planner
+#
+# Instance name (%i) = participant name (e.g., planner, operator, researcher)
+
+[Unit]
+Description=Agent Hub Bridge (Claude2) - %i
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hatch
+Group=hatch
+
+# Environment variables (common to all instances)
+Environment="AGENT_HUB_URL=http://127.0.0.1:3000/mcp"
+Environment="AGENT_HUB_TENANT=kaz"
+Environment="PATH=/home/hatch/.local/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin"
+
+# Instance-specific environment file
+# Format: KEY=VALUE (one per line)
+# Required variables: WORKDIR, DISPLAY_NAME, MODEL
+EnvironmentFile=/etc/agent-hub/bridges/%i.env
+
+# GitHub PAT is obtained at runtime
+ExecStartPre=/bin/sh -c 'export GITHUB_PAT=$(gh auth token 2>/dev/null || echo "")'
+
+# Start bridge process
+ExecStart=/home/hatch/app/agent-hub-bridges/bridge-claude2/bridge-claude2 \
+  -participant %i \
+  -workdir ${WORKDIR} \
+  -display-name "${DISPLAY_NAME}" \
+  -model ${MODEL}
+
+# Restart policy for idle timeout auto-restart (Phase 1 target)
+Restart=always
+RestartSec=3
+
+# Resource limits (optional, adjust as needed)
+MemoryMax=2G
+CPUQuota=200%
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bridge-claude2-%i
+
+[Install]
+WantedBy=multi-user.target
