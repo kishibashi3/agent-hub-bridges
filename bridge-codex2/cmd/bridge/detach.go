@@ -10,7 +10,8 @@
 //	"$AGENT_HUB_BRIDGE_BIN" detach -- '<command>'
 //
 // detach は見届け役 (`detach-run`) を setsid で起動してすぐ戻る。見届け役は codex の
-// プロセス木・プロセスグループの外にいるので、ターンが終わっても止められない。処理が
+// プロセス木・プロセスグループの外にいるので、ターンが終わっても止められない。systemd の
+// 環境では bridge の unit の外にも移る (detachscope.go、#502)。処理が
 // 終わると (終了コードによらず) 終了の記録を書く。
 //
 // bridge は記録の置き場 (spool) を定期的に見て、終わった処理ごとに 1 回、その処理を流したときの
@@ -186,7 +187,18 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 	sup.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// issue #377: 便ごとの印を外す。ターンを越える処理の正規の経路なので、便の終わりに止めさせない。
 	sup.Env = envWithout(os.Environ(), engineRunEnv)
-	if err := sup.Start(); err != nil {
+	// issue #502: 見届け役が別の unit に移った結果を受け取る pipe。
+	readyR, readyW, err := os.Pipe()
+	if err != nil {
+		fmt.Fprintf(stderr, "detach: create pipe: %v\n", err)
+		return 1
+	}
+	defer readyR.Close()
+	sup.ExtraFiles = []*os.File{readyW} // 子では fd 3
+	sup.Env = append(envWithout(sup.Env, detachReadyFDEnv), detachReadyFDEnv+"=3")
+	err = sup.Start()
+	readyW.Close()
+	if err != nil {
 		fmt.Fprintf(stderr, "detach: start supervisor: %v\n", err)
 		// 記録は残っている。pid が無いまま detachStartGrace を過ぎると、bridge が「起動できなかった」として便を出す。
 		return 1
@@ -197,11 +209,12 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "detach: update record: %v\n", err)
 	}
 	_ = sup.Process.Release()
+	scope := describeDetachScope(readyR, id)
 
-	fmt.Fprintf(stdout, "detached: id=%s pid=%d\noutput: %s\n"+
+	fmt.Fprintf(stdout, "detached: id=%s pid=%d\noutput: %s\n%s"+
 		"When it ends (any exit code), a notice with the exit code and the tail of the output "+
 		"will arrive as a new message. Do not wait for it in this turn.\n",
-		id, rec.SupervisorPID, rec.LogPath)
+		id, rec.SupervisorPID, rec.LogPath, scope)
 	return 0
 }
 
@@ -221,6 +234,8 @@ func runDetachSupervisor(args []string) int {
 			EndedAt: time.Now().UTC().Format(time.RFC3339Nano)})
 		return 1
 	}
+	// 処理を起動する前に bridge の cgroup から出る (issue #502)。
+	enterDetachScope(rec.ID)
 	res := runDetachedCommand(rec)
 	if err := writeJSONFile(donePath, res); err != nil {
 		fmt.Fprintf(os.Stderr, "[detach-run] write result: %v\n", err)
