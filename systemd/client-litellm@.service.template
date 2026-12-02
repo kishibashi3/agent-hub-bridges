@@ -1,0 +1,43 @@
+# client-litellm systemd unit template (issue #503)
+#
+# 配置先: /etc/systemd/system/client-litellm@.service
+# env:    ~/.agent-hub/systemd/client-litellm-<participant>.env
+#         (env-templates/client-litellm.env.template)
+# 事前に: cd /home/hatch/app/agent-hub-bridges/client-litellm && make venv
+#
+# 起動:
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now client-litellm@translator
+
+[Unit]
+Description=agent-hub client-litellm for %i
+Documentation=https://github.com/kishibashi3/agent-hub-bridges
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hatch
+Group=hatch
+WorkingDirectory=/home/hatch
+
+# 後に読むファイルが優先
+EnvironmentFile=/home/hatch/.agent-hub/fleet.env
+EnvironmentFile=/home/hatch/.agent-hub/systemd/client-litellm-%i.env
+
+ExecStart=/home/hatch/app/agent-hub-bridges/client-litellm/.venv/bin/python -m client_litellm --participant %i
+
+Restart=on-failure
+RestartSec=5
+# SIGINT で asyncio に後始末させる。途中の便は未読のまま残る。
+KillMode=mixed
+KillSignal=SIGINT
+SuccessExitStatus=130
+TimeoutStopSec=30
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=client-litellm-%i
+
+[Install]
+WantedBy=multi-user.target

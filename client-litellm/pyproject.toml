@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-hub-client-litellm"
+version = "0.3.7"
+description = "Stateless agent-hub client backed by any LiteLLM model"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = [
+    # root の pyproject.toml と同じ commit に pin する。
+    "agent-hub-sdk @ git+https://github.com/kishibashi3/agent-hub-sdk.git@5854dc6bc3559f78431a0e97343c4186409bef48#subdirectory=python",
+    "anyio>=4.0.0",
+    # 1.82.7 / 1.82.8 は PyPI に悪性コードが混入した版なので除外する。
+    "litellm>=1.0,<2,!=1.82.7,!=1.82.8",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "ruff>=0.6.0",
+]
+
+[project.scripts]
+agent-hub-client-litellm = "client_litellm.main:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/client_litellm"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "B", "RUF"]
+# 日本語コメントの全角括弧など
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

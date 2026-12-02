@@ -8,6 +8,13 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Added — client-litellm: LiteLLM 経由の stateless クライアント (issue #503)
+
+repo 直下の独立した Python package `client-litellm/`。旧 `agent-hub-client-litellm` の復元ではなく新規実装。
+- 1 便 = 1 completion。send の成功後にだけ ack する。推論ホスト停止などの間の便は未読のまま残す
+- 同じ host の二重起動は flock で拒否する。別の host の二重起動は防げない
+- 既存の bridge と server に変更はない
+
 ### Fixed — bridge-codex2: systemd 管理下の bridge が restart / stop すると detach の処理も止まる (issue #505)
 
 detach の見届け役が、処理を起動する前に自分を `systemd --user` の scope (`agent-hub-detach-<id>.scope`) に移す。bridge-claude2 の #502 と同じ対処。
