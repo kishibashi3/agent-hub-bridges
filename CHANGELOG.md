@@ -8,6 +8,12 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — systemd: bridge-claude2 の unit テンプレートと手順書
+
+- `TimeoutStopSec` を 30 から 2220 に延長。30 秒では drain (最大 2160 秒) の途中で強制終了される
+- `ExecStart` の `"${BRIDGE_WORKDIR:-}"` / `"${BRIDGE_DISPLAY_NAME:-}"` を `${VAR}` に修正。systemd は `${VAR:-}` を展開せず、文字列のまま引数に渡す
+- 手順書の idle timeout の env 名を、bridge が読む `IDLE_TIMEOUT_SECONDS` に修正
+
 ### Fixed — bridge-codex2: systemd 管理下の bridge が restart / stop すると detach の処理も止まる (issue #505)
 
 detach の見届け役が、処理を起動する前に自分を `systemd --user` の scope (`agent-hub-detach-<id>.scope`) に移す。bridge-claude2 の #502 と同じ対処。

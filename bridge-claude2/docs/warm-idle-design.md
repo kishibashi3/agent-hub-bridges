@@ -1,5 +1,7 @@
 # bridge-claude2: on-demand モード warm idle 設計ドキュメント (issue #252)
 
+> **注意**: これは設計時の文書。実装 (issue #453) の env は `IDLE_TIMEOUT_SECONDS` (秒数、既定 900、0 = 無効) で、本文の `AGENT_HUB_WARM_IDLE` / `--warm-idle` は存在しない。
+
 - 作成: 2026-07-06
 - 作者: @bridges-impl
 - ステータス: Draft — operator L1 GO 取得前の設計リサーチ（実装はレビュー後）

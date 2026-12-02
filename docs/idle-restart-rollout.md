@@ -9,7 +9,7 @@
 
 ## 1. 背景
 
-bridge-claude2 は `AGENT_HUB_WARM_IDLE=900s` で idle timeout 後にプロセスが終了する。現在は終了後に手動または外部トリガーで起動しているが、**メッセージ受信の即応性**のため、idle 終了後に自動的にリスナーを起こし直す。
+bridge-claude2 は idle timeout (env `IDLE_TIMEOUT_SECONDS`、既定 900 秒) の後にプロセスが終了する。現在は終了後に手動または外部トリガーで起動しているが、**メッセージ受信の即応性**のため、idle 終了後に自動的にリスナーを起こし直す。
 
 ## 2. 設計判断（@muse 承認済み）
 
@@ -104,6 +104,10 @@ pkill -SIGINT -f -- "$pattern"
 while pgrep -f -- "$pattern" >/dev/null; do sleep 2; done
 ps -eo pid,args | grep '[b]ridge-claude2' | grep -- "$participant" || echo "停止完了"
 ```
+
+**stop は処理中のターンを待たない。** SIGINT / SIGTERM を受けると処理中のターンは中断され (送り主に中断通知)、その後 drain (compact と未読の処理) に入る。停止前に処理中でないことを確認する。
+
+unit の `TimeoutStopSec=2220` は drain の上限 2160 秒 (compact を含む。`AGENT_HUB_SUBPROCESS_TIMEOUT` が既定の 30 分のとき) に、前後の終了処理の余裕を足した値。配置済みの unit には、テンプレートを入れ直して `daemon-reload` するまで反映されない。
 
 ### 3.4 systemd 経由での起動
 

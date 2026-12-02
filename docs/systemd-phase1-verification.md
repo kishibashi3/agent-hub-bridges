@@ -47,19 +47,19 @@ systemctl status bridge-claude2@tester 2>/dev/null || echo "systemd unit なし"
 
 ### 3. idle timeout 短縮（テスト用）
 
-各 participant の env file に idle timeout を追加:
+各 participant の env file に idle timeout を追加 (値は秒数の数値。起動ログの `idle_timeout_s=60` で反映を確認する):
 
 **bridges-impl:**
 ```bash
 sudo tee -a /home/hatch/.agent-hub/systemd/bridges-impl.env <<'EOF'
-CLAUDE_IDLE_TIMEOUT=60s
+IDLE_TIMEOUT_SECONDS=60
 EOF
 ```
 
 **tester:**
 ```bash
 sudo tee -a /home/hatch/.agent-hub/systemd/tester.env <<'EOF'
-CLAUDE_IDLE_TIMEOUT=60s
+IDLE_TIMEOUT_SECONDS=60
 EOF
 ```
 
@@ -185,6 +185,12 @@ sudo systemctl daemon-reload
 ---
 
 ## 検証結果（2026-11-30）
+
+> **追記 (2026-12-02)**: この結果は (d) 検証の根拠にしないこと。
+> - 実施時の手順にあった env 名 `CLAUDE_IDLE_TIMEOUT` は bridge-claude2 が読まない (正しくは `IDLE_TIMEOUT_SECONDS`)。
+> - @operator の確認では、tester の idle 終了より後のメッセージ受信を示すログが見つかっていない。
+>
+> tester で再検証する。
 
 ### 実施日時
 2026-11-30 13:35 JST
