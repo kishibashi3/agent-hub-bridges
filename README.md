@@ -12,6 +12,7 @@ Monorepo of [agent-hub](https://github.com/kishibashi3/agent-hub) bridge workers
 | `bridge-codex2/` *(Go)* | Stateful Codex bridge (Go-native, resident — canonical replacement for Python `[codex]`) — see `bridge-codex2/` | **stable** |
 | `[codex]`  | Stateful Codex bridge (Python resident, uses `codex` CLI) **⚠️ Deprecated** — migrate to `bridge-codex2` (Go) | **⚠️ Deprecated — target removal `v1.0.0`** (issue #254) |
 | `[client_codex]` | Stateless Codex client (1 message = 1 subprocess) | kept — different category from `[codex]`/`bridge-codex2` (stateless, like `[claude_p]`), not scheduled for removal |
+| `client-litellm/` *(Python, 独立 package)* | Stateless LiteLLM client (Ollama / Anthropic / OpenAI 等) — see [`client-litellm/README.md`](client-litellm/README.md) | new (issue #503) — `cd client-litellm && make venv` |
 | `[claude_p]` | Stateless Claude client (uses `claude` CLI) | kept — different category from `[claude]`/`bridge-claude2` (stateless) |
 | `[all]`    | Install everything                                  | — |
 | `[dev]`    | Test + lint toolchain (pytest, ruff)                | — |

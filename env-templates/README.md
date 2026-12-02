@@ -11,6 +11,7 @@ fleet 環境で使用する env ファイルのテンプレート集。
 | `fleet.env.template` | `~/.agent-hub/fleet.env` | 全 bridge | hub 接続用 GitHub PAT |
 | `ntv-jira.env.template` | `~/.agent-hub/env/ntv-jira.env` | `@ntv-jira` | Jira API Token |
 | `ntv-iac.env.template` | `~/.agent-hub/env/ntv-iac.env` | NTV 系 IaC の bridge | Pulumi config passphrase |
+| `client-litellm.env.template` | `~/.agent-hub/systemd/client-litellm-<participant>.env` | `client-litellm@<participant>` | LiteLLM のモデル・接続先 (issue #503) |
 
 ## セットアップ手順
 
