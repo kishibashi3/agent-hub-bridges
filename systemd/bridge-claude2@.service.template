@@ -39,6 +39,7 @@ Environment="PATH=/home/hatch/.local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/
 # bridge 実行
 # tenant / model は env (AGENT_HUB_TENANT / AGENT_HUB_MODEL) を bridge が直接読む。
 # BRIDGE_DISPLAY_NAME が未設定なら空文字が渡り、bridge の既定の表示名になる。
+# ${VAR} は値に空白があっても 1 引数になる。systemd は ${VAR:-} を展開せず、文字列のまま渡す。
 ExecStart=/home/hatch/.agent-hub/bin/bridge-claude2 --participant %i --workdir ${BRIDGE_WORKDIR} --display-name ${BRIDGE_DISPLAY_NAME}
 
 # 自動再起動設定（idle timeout 後の再起動）
@@ -47,7 +48,10 @@ RestartSec=3
 
 # 安全な終了シグナル（claude subprocess の正常終了のため）
 KillSignal=SIGINT
-TimeoutStopSec=30
+# stop 時の drain の上限は 300s (compact 分) + SubprocessTimeout (既定 1800s) + 60s = 2160s。
+# compact はこの内数。drain の前後に処理中ターンの中断・中断通知・telemetry 終了があるので 60s を足す。
+# AGENT_HUB_SUBPROCESS_TIMEOUT を延ばすときは、この値も 420s + その値以上にする。
+TimeoutStopSec=2220
 
 # リソース制限
 MemoryMax=2G

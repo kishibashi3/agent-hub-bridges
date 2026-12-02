@@ -8,6 +8,12 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — systemd: bridge-claude2 の unit テンプレートと手順書
+
+- `TimeoutStopSec` を 30 から 2220 に延長。30 秒では drain (最大 2160 秒) の途中で強制終了される
+- `ExecStart` の `"${BRIDGE_WORKDIR:-}"` / `"${BRIDGE_DISPLAY_NAME:-}"` を `${VAR}` に修正。systemd は `${VAR:-}` を展開せず、文字列のまま引数に渡す
+- 手順書の idle timeout の env 名を、bridge が読む `IDLE_TIMEOUT_SECONDS` に修正
+
 ### Added — client-litellm: LiteLLM 経由の stateless クライアント (issue #503)
 
 repo 直下の独立した Python package `client-litellm/`。旧 `agent-hub-client-litellm` の復元ではなく新規実装。
