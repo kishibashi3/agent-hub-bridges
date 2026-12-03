@@ -8,6 +8,10 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Changed — bridge-claude2: 完了マーカーの UUID 処理を SDK の `taskcompletion` に置き換え (issue #514)
+
+bridge の自前実装 (`extractCompletionUUID` / `generateTaskUUID` / `validateUUIDv4`) を削除し、SDK の `ExtractCompletionUUID` / `GenerateTaskUUID` を使う。マーカーの形式と判定は変わらない。
+
 ### Added — bridge-codex2: token usage と tool ごとの child span (issue #512)
 
 root span の `gen_ai.usage.*` に `turn.completed.usage` の値を載せ、`tool.<name>` の child span を出す (属性は #510 と同じ)。

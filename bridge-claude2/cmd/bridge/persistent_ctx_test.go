@@ -63,7 +63,8 @@ func TestRunPersistentTask_ReplyCheck(t *testing.T) {
 			var rc *replyCheck
 			mock := &mockRunner{queryFunc: func(ctx context.Context, prompt, _ string, _ *activityTracker) (queryUsage, error) {
 				rc = newReplyCheck(ctx)
-				return queryUsage{CompletionMarkerUUID: extractCompletionUUID(prompt)}, nil
+				id, _ := agenthub.ExtractCompletionUUID(prompt)
+				return queryUsage{CompletionMarkerUUID: id}, nil
 			}}
 			msg := agenthub.Message{ID: "m-393", Sender: "@planner"}
 			if err := runPersistentTask(context.Background(), nil, mock, msg, "task", &config{}, &activityTracker{}, newJournal(t.TempDir(), "test")); err != nil {

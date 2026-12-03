@@ -73,90 +73,7 @@ func TestEnableCompletionMarker(t *testing.T) {
 	}
 }
 
-func TestGenerateTaskUUID(t *testing.T) {
-	uuid1 := generateTaskUUID()
-	uuid2 := generateTaskUUID()
-
-	if uuid1 == "" {
-		t.Fatal("generateTaskUUID returned empty string")
-	}
-	if uuid2 == "" {
-		t.Fatal("generateTaskUUID returned empty string")
-	}
-	if uuid1 == uuid2 {
-		t.Fatal("generateTaskUUID returned same UUID twice")
-	}
-	if !validateUUIDv4(uuid1) {
-		t.Fatalf("generateTaskUUID returned invalid UUID v4: %s", uuid1)
-	}
-	if !validateUUIDv4(uuid2) {
-		t.Fatalf("generateTaskUUID returned invalid UUID v4: %s", uuid2)
-	}
-}
-
-func TestValidateUUIDv4(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  bool
-	}{
-		{
-			name:  "valid UUID v4",
-			input: "550e8400-e29b-41d4-a716-446655440000",
-			want:  true,
-		},
-		{
-			name:  "valid UUID v4 with different variant",
-			input: "123e4567-e89b-42d3-a456-426614174000",
-			want:  true,
-		},
-		{
-			name:  "invalid - UUID v1",
-			input: "550e8400-e29b-11d4-a716-446655440000",
-			want:  false,
-		},
-		{
-			name:  "invalid - wrong version digit",
-			input: "550e8400-e29b-31d4-a716-446655440000",
-			want:  false,
-		},
-		{
-			name:  "invalid - wrong variant digit",
-			input: "550e8400-e29b-41d4-1716-446655440000",
-			want:  false,
-		},
-		{
-			name:  "invalid - garbage",
-			input: "garbage",
-			want:  false,
-		},
-		{
-			name:  "invalid - empty",
-			input: "",
-			want:  false,
-		},
-		{
-			name:  "invalid - no hyphens",
-			input: "550e8400e29b41d4a716446655440000",
-			want:  false,
-		},
-		{
-			name:  "valid - uppercase (SDK 仕様: case-insensitive)",
-			input: "550E8400-E29B-41D4-A716-446655440000",
-			want:  true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := validateUUIDv4(tt.input)
-			if got != tt.want {
-				t.Errorf("validateUUIDv4(%q) = %v, want %v", tt.input, got, tt.want)
-			}
-		})
-	}
-}
-
+// TestExtractCompletionUUID は bridge が依存する SDK のマーカー抽出の仕様を確認する。
 func TestExtractCompletionUUID(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -222,9 +139,9 @@ func TestExtractCompletionUUID(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := extractCompletionUUID(tt.output)
-			if got != tt.want {
-				t.Errorf("extractCompletionUUID(%q) = %q, want %q", tt.output, got, tt.want)
+			got, ok := agenthub.ExtractCompletionUUID(tt.output)
+			if got != tt.want || ok != (tt.want != "") {
+				t.Errorf("ExtractCompletionUUID(%q) = %q, %v, want %q", tt.output, got, ok, tt.want)
 			}
 		})
 	}
@@ -310,7 +227,7 @@ func TestRunPersistentTask_ContinuationPromptContainsInitial(t *testing.T) {
 					// 初回ターンで UUID を抽出
 					if taskUUID == "" && tt.markerEnabled {
 						// prompt から UUID を抽出（TASK_COMPLETION_UUID: <uuid> の形式）
-						taskUUID = extractCompletionUUID(prompt)
+						taskUUID, _ = agenthub.ExtractCompletionUUID(prompt)
 					}
 					// 最後のターンで完了マーカーを返す
 					if len(prompts) == tt.maxTurns {
