@@ -15,6 +15,10 @@
 //   - gen_ai.usage.cache_read.input_tokens: cache read tokens
 //   - gen_ai.usage.cost_usd:            推定コスト (USD)、nil なら omit
 //
+// tool_use ごとの child span "tool.<name>" (issue #510, Python #109 相当):
+//   - message.id / tool.name / duration_ms
+//   - tool.args.<key>:                  sanitize 済みの引数 (toolspan.go)
+//
 // span 文脈 (Python #92 相当):
 //
 //	caused_by_id (受信メッセージ UUID) を parent span context として設定する。
@@ -152,7 +156,7 @@ func emitSpan(causedByID, requestModel string, usage queryUsage) {
 	})
 	ctx := trace.ContextWithRemoteSpanContext(context.Background(), parentCtx)
 
-	_, span := globalTracer.Start(ctx, "bridge_claude2.send_message")
+	rootCtx, span := globalTracer.Start(ctx, "bridge_claude2.send_message")
 	defer span.End()
 
 	attrs := []attribute.KeyValue{
@@ -179,6 +183,8 @@ func emitSpan(causedByID, requestModel string, usage queryUsage) {
 		span.SetStatus(codes.Ok, "")
 	}
 
+	emitToolSpans(rootCtx, causedByID, usage.ToolUses)
+
 	slog.Debug("[telemetry] span emitted",
 		"caused_by", causedByID,
 		"model", model,
@@ -186,7 +192,31 @@ func emitSpan(causedByID, requestModel string, usage queryUsage) {
 		"output_tokens", usage.OutputTokens,
 		"cache_read_tokens", usage.CacheReadInputTokens,
 		"is_error", usage.IsError,
+		"tools", len(usage.ToolUses),
 	)
+}
+
+// emitToolSpans は ctx の span を親に、tool_use ごとの child span を出す (issue #510)。
+// 開始・終了時刻は stream-json を読んだ時点のものを指定する。
+func emitToolSpans(ctx context.Context, causedByID string, tools []toolUseRecord) {
+	for _, tu := range tools {
+		_, child := globalTracer.Start(ctx, "tool."+tu.Name, trace.WithTimestamp(tu.Start))
+		attrs := []attribute.KeyValue{
+			attribute.String("message.id", causedByID),
+			attribute.String("tool.name", tu.Name),
+			attribute.Int64("duration_ms", max(0, tu.End.Sub(tu.Start).Milliseconds())),
+		}
+		for k, v := range tu.Args {
+			attrs = append(attrs, attribute.String("tool.args."+k, v))
+		}
+		child.SetAttributes(attrs...)
+		if tu.IsError {
+			child.SetStatus(codes.Error, "tool result error")
+		} else {
+			child.SetStatus(codes.Ok, "")
+		}
+		child.End(trace.WithTimestamp(tu.End))
+	}
 }
 
 // uuidToTraceID は UUID 文字列を OTel trace.TraceID (128-bit) に変換する。
