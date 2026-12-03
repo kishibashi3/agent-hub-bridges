@@ -46,8 +46,10 @@ const agentHubMCPServer = "agent-hub"
 // codexEvent は codex --json JSONL 出力の 1 イベント。
 // 全フィールドを網羅する必要はなく、activity tracking と返信検知に必要な部分のみ定義する。
 type codexEvent struct {
-	Type string     `json:"type"`
-	Item *codexItem `json:"item,omitempty"`
+	Type     string      `json:"type"`
+	ThreadID string      `json:"thread_id,omitempty"` // thread.started
+	Usage    *codexUsage `json:"usage,omitempty"`     // turn.completed
+	Item     *codexItem  `json:"item,omitempty"`
 }
 
 // codexItem は `item.started` / `item.completed` イベントの item (codex CLI 0.163.0 で確認)。
@@ -60,6 +62,13 @@ type codexItem struct {
 	Tool      string          `json:"tool,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
 	Status    string          `json:"status,omitempty"`
+	Changes   []codexChange   `json:"changes,omitempty"` // file_change
+	Query     string          `json:"query,omitempty"`   // web_search
+}
+
+type codexChange struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
 }
 
 // repliedCausedBy は ev が agent-hub の send_message の成功完了なら arguments.caused_by を返す
@@ -144,8 +153,7 @@ func (r *codexRunner) restart(_ context.Context) error {
 
 // query は user prompt を codex に送り、subprocess 完了を待つ。
 // メッセージ受信ごとに新しい subprocess を spawn し、完了後に終了させる (on-demand)。
-// 返り値の queryUsage は telemetry.emitSpan に渡す。codex は token usage を
-// JSON イベントとして出力しないため、フィールドは基本的に 0 となる。
+// 返り値の queryUsage は telemetry.emitSpan に渡す (token 数は usage.go を参照)。
 func (r *codexRunner) query(ctx context.Context, prompt, _ string, tracker *activityTracker) (queryUsage, error) {
 	queryCtx := ctx
 	if r.cfg.SubprocessTimeout > 0 {
@@ -206,6 +214,7 @@ func (r *codexRunner) query(ctx context.Context, prompt, _ string, tracker *acti
 
 	// stdout (JSONL) を読み取りながら activity tracking を行う
 	usage := r.readOutput(queryCtx, stdoutPipe, tracker)
+	r.applyTurnUsage(&usage, len(args) > 1 && args[1] == "resume")
 
 	// issue #341: 段 3 の対応表更新のため、usage を記録する (エラー時も記録する)。
 	r.lastUsage = usage
@@ -363,6 +372,7 @@ func (r *codexRunner) readOutput(ctx context.Context, stdout io.Reader, tracker 
 	var usage queryUsage
 	scanner := newStreamScanner(stdout, r.cfg.ScannerBufferSize)
 	var cmds unfinishedCommands
+	var tools toolTracker
 
 	for scanner.Scan() {
 		select {
@@ -391,6 +401,15 @@ func (r *codexRunner) readOutput(ctx context.Context, stdout io.Reader, tracker 
 
 		// issue #397: 始まったまま終わっていないコマンドを数える
 		cmds.observe(ev)
+
+		// issue #512: child span 用の tool 記録と token usage
+		tools.observe(ev, time.Now(), &usage.ToolUses)
+		switch {
+		case ev.Type == "thread.started":
+			usage.ThreadID = ev.ThreadID
+		case ev.Type == "turn.completed" && ev.Usage != nil:
+			usage.threadTotal = ev.Usage
+		}
 
 		// agent 系イベントで tracker を更新
 		switch ev.Type {

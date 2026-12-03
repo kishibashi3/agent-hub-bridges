@@ -8,6 +8,15 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Added — bridge-codex2: token usage と tool ごとの child span (issue #512)
+
+root span の `gen_ai.usage.*` に `turn.completed.usage` の値を載せ、`tool.<name>` の child span を出す (属性は #510 と同じ)。
+- `tool.name` は `command_execution` / `file_change` / `web_search`、MCP は `mcp__<server>__<tool>`
+- `input_tokens` は cache read を含まない (bridge-claude2 と同じ)。resume した便は thread の累計から前回分を引く。前回の累計は `CODEX_HOME/.bridge_thread_usage.json` に保存する
+- 値が分からない便 (`turn.completed` が無い、resume したのに前回の累計が無い) は `gen_ai.usage.*` を付けない。`turn.completed` が出なかった便の分は、同じ thread の次の便に含まれる
+- `cost_usd` と実応答モデル名は codex の JSONL に無いので付けない
+- 段 `root` の累積 token に実数が入るようになる
+
 ### Added — bridge-claude2: tool_use ごとの child span (issue #510)
 
 root span の下に `tool.<name>` の span を出す (`message.id` / `tool.name` / `tool.args.<key>` / `duration_ms`)。`tool_result` が来なかった tool_use は出さない。
