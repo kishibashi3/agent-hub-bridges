@@ -23,7 +23,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
 )
 
@@ -70,43 +69,6 @@ func enableCompletionMarker() bool {
 // taskCompletionMarker は inner claude が完了時に出力するマーカーの prefix。
 // SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>"
 const taskCompletionMarker = "TASK_COMPLETION_UUID:"
-
-// uuidV4Pattern は UUID v4 のバリデーション用正規表現。
-// 形式: xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx
-// SDK 仕様に合わせて大文字小文字を区別しない ((?i) フラグ)。
-var uuidV4Pattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-
-// completionMarkerPattern は出力内の完了マーカー "TASK_COMPLETION_UUID:" に続く UUID を抽出する正規表現。
-// SDK 仕様に合わせてマーカーの後に空白を許容し、UUID を抽出する。
-var completionMarkerPattern = regexp.MustCompile(`(?i)TASK_COMPLETION_UUID:\s*([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})`)
-
-// generateTaskUUID は永続化タスク用の UUID v4 を生成する。
-func generateTaskUUID() string {
-	return uuid.New().String()
-}
-
-// validateUUIDv4 は UUID v4 として正しい形式かを検証する。
-// garbage 文字列を排除するため、RFC 4122 の UUID v4 形式に厳密に合致することを要求する。
-func validateUUIDv4(s string) bool {
-	return uuidV4Pattern.MatchString(s)
-}
-
-// extractCompletionUUID は出力行からタスク完了マーカーの UUID を抽出する。
-// マーカーが見つからないか UUID が不正な場合は空文字列を返す。
-// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式。
-func extractCompletionUUID(output string) string {
-	matches := completionMarkerPattern.FindStringSubmatch(output)
-	if len(matches) < 2 {
-		return ""
-	}
-
-	candidateUUID := strings.ToLower(matches[1])
-	if !validateUUIDv4(candidateUUID) {
-		slog.Warn("persistent: invalid UUID v4 in completion marker — ignoring", "candidate", candidateUUID)
-		return ""
-	}
-	return candidateUUID
-}
 
 // cleanInitialPrompt は initialPrompt から既存の完了マーカー指示を除去する。
 // 上流のメッセージに含まれる可能性がある TASK_COMPLETION_UUID 指示を削除して、
@@ -174,7 +136,7 @@ func runPersistentTask(
 	}
 
 	if markerEnabled {
-		taskUUID = generateTaskUUID()
+		taskUUID = agenthub.GenerateTaskUUID()
 		// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式
 		marker = taskCompletionMarker + " " + taskUUID
 		slog.Info("[persistent] starting task with completion marker",

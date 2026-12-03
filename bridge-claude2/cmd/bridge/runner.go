@@ -35,6 +35,7 @@ import (
 	"time"
 
 	githubclient "github.com/kishibashi3/agent-hub-bridges/packages/github-client"
+	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
 	"golang.org/x/sys/unix"
 )
 
@@ -727,7 +728,7 @@ func readUntilResult(ctx context.Context, scanner *bufio.Scanner, stdinWriter io
 
 		// issue #252: 永続化タスクの完了マーカーを検出（feature flag が有効の場合のみ）
 		if enableCompletionMarker() {
-			if completionUUID := extractCompletionUUID(line); completionUUID != "" {
+			if completionUUID, ok := agenthub.ExtractCompletionUUID(line); ok {
 				usage.CompletionMarkerUUID = completionUUID
 				slog.Info("runner: persistent task completion marker detected",
 					"uuid", completionUUID)
