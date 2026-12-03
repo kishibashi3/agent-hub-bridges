@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 )
 
 // taskResumeEnv は継続ターンの --resume を有効にする env (既定は無効)。
@@ -56,12 +57,20 @@ func (s *taskSession) observe(resumeID string, usage queryUsage) *float64 {
 	if resumeID == "" || usage.TotalCostUSD == nil {
 		return usage.TotalCostUSD
 	}
-	if prev == nil || *usage.TotalCostUSD < *prev {
-		// 累計の前回値が無いか、累計になっていない値。このターンの分は分からない
+	if usage.SessionID != resumeID || prev == nil || *usage.TotalCostUSD < *prev {
+		// 別の session の値、累計の前回値が無い、累計になっていない値。このターンの分は分からない
 		return nil
 	}
 	cost := *usage.TotalCostUSD - *prev
 	return &cost
+}
+
+// formatCost はログに載せる cost の文字列を返す (nil なら空)。
+func formatCost(cost *float64) string {
+	if cost == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*cost, 'f', -1, 64)
 }
 
 // resumedTurnPrompt は resume したターンの継続プロンプトを返す。元のタスクは session に
