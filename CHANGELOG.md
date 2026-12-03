@@ -8,6 +8,14 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Added — bridge-claude2: 永続化タスクの中だけの `--resume` (issue #514)
+
+`ENABLE_PERSISTENT_TASK_RESUME=true` (既定は無効) で、継続ターンが同じタスクの前のターンの CLI session を `--resume` する。完了マーカー (`ENABLE_PERSISTENT_TASK_COMPLETION_MARKER=true`) が有効なときだけ効く (無効なら起動ログに warning)。
+- session id はタスクの中だけで持つ。次のタスクには引き継がない。段 `root` の対応表にも書かない
+- resume したターンの継続プロンプトには元のタスクを付けない
+- assistant イベントの前に query が失敗したら、同じターンを fresh で 1 回だけやり直す (ログ: `[persistent] resume failed, falling back to fresh`)。停止と usage limit ではやり直さない
+- `--resume` した query の `total_cost_usd` は session の累計で返るので、span の `gen_ai.usage.cost_usd` は前のターンとの差分にする
+
 ### Changed — bridge-claude2: 完了マーカーの UUID 処理を SDK の `taskcompletion` に置き換え (issue #514)
 
 bridge の自前実装 (`extractCompletionUUID` / `generateTaskUUID` / `validateUUIDv4`) を削除し、SDK の `ExtractCompletionUUID` / `GenerateTaskUUID` を使う。マーカーの形式と判定は変わらない。

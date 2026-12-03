@@ -153,10 +153,15 @@ type mockRunner struct {
 	queryFunc func(ctx context.Context, prompt, sessionID string, tracker *activityTracker) (queryUsage, error)
 	// queryCalls は query が呼ばれた回数。
 	queryCalls int
+	// resumeIDs / prompts は呼び出しごとの resume 引数と prompt。
+	resumeIDs []string
+	prompts   []string
 }
 
-func (m *mockRunner) query(ctx context.Context, prompt, sessionID string, tracker *activityTracker) (queryUsage, error) {
+func (m *mockRunner) query(ctx context.Context, prompt, sessionID, resumeSessionID string, tracker *activityTracker) (queryUsage, error) {
 	m.queryCalls++
+	m.resumeIDs = append(m.resumeIDs, resumeSessionID)
+	m.prompts = append(m.prompts, prompt)
 	if m.queryFunc != nil {
 		return m.queryFunc(ctx, prompt, sessionID, tracker)
 	}

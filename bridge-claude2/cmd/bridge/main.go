@@ -51,6 +51,9 @@
 //	                                        引いて prompt に添える。none / last では claude2 の振る舞いは変わらない
 //	AGENT_HUB_THREAD_MAX_MESSAGES optional  段 2 で添える前の便の数の上限 (default: 10。直近から数える)
 //	AGENT_HUB_THREAD_MAX_CHARS  optional    段 2 で添える本文の合計文字数の上限 (default: 8000)
+//	ENABLE_PERSISTENT_TASK_COMPLETION_MARKER optional true で完了マーカーが出るまで継続ターンを回す (issue #252)
+//	ENABLE_PERSISTENT_TASK_RESUME optional   true で継続ターンが同じタスクの CLI session を --resume する (default: false。
+//	                                        完了マーカーが有効なときだけ効く; issue #514)
 //	IDLE_TIMEOUT_SECONDS        optional    warm idle タイムアウト秒数 (default: 900 = 15分; 0 = 無効; issue #453)
 //	AGENT_HUB_DETACH_RETENTION_DAYS optional 便を出し終わった detach ファイルの保持日数 (default: 7; issue #424)
 //	BRIDGE_LOG_DIR              optional    ログディレクトリ (省略 = ~/.agent-hub/logs/; --log-file が優先)
@@ -607,6 +610,7 @@ func main() {
 		"log_file", orDefault(cfg.LogFile, "(stderr only)"),
 	)
 	logContextStage(cfg.ContextStage, cfg.ThreadContext)
+	logTaskResume()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()

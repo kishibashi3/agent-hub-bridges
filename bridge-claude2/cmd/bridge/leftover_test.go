@@ -161,7 +161,7 @@ func TestQuery_ReapLeftovers_StopsChildAfterEngineExit(t *testing.T) {
 	pidPath := filepath.Join(t.TempDir(), "child.pid")
 	r := leftoverRunner(t, writeLeftoverFakeClaude(t, pidPath, ""), true)
 
-	if _, err := r.query(context.Background(), "start a server with &", "sess", &activityTracker{}); err != nil {
+	if _, err := r.query(context.Background(), "start a server with &", "sess", "", &activityTracker{}); err != nil {
 		t.Fatalf("query: %v", err)
 	}
 	child := waitPIDFile(t, pidPath)
@@ -176,7 +176,7 @@ func TestQuery_ReapLeftoversOff_LogsOnly(t *testing.T) {
 	pidPath := filepath.Join(t.TempDir(), "child.pid")
 	r := leftoverRunner(t, writeLeftoverFakeClaude(t, pidPath, ""), false)
 
-	if _, err := r.query(context.Background(), "start a server with &", "sess", &activityTracker{}); err != nil {
+	if _, err := r.query(context.Background(), "start a server with &", "sess", "", &activityTracker{}); err != nil {
 		t.Fatalf("query: %v", err)
 	}
 	child := waitPIDFile(t, pidPath)
@@ -201,7 +201,7 @@ func TestQuery_ChildOfRunningRunNotStopped(t *testing.T) {
 
 	doneA := make(chan error, 1)
 	go func() {
-		_, err := rA.query(context.Background(), "A", "sess-a", &activityTracker{})
+		_, err := rA.query(context.Background(), "A", "sess-a", "", &activityTracker{})
 		doneA <- err
 	}()
 	childA := waitPIDFile(t, pidA)
@@ -209,7 +209,7 @@ func TestQuery_ChildOfRunningRunNotStopped(t *testing.T) {
 	// 便 A の途中で、同じ bridge の別の便が終わって回収する (query と compact)
 	pidB := filepath.Join(tmp, "b.pid")
 	rB := leftoverRunner(t, writeLeftoverFakeClaude(t, pidB, ""), true)
-	if _, err := rB.query(context.Background(), "B", "sess-b", &activityTracker{}); err != nil {
+	if _, err := rB.query(context.Background(), "B", "sess-b", "", &activityTracker{}); err != nil {
 		t.Fatalf("query B: %v", err)
 	}
 	pidC := filepath.Join(tmp, "c.pid")
@@ -249,7 +249,7 @@ func TestSpawnSubprocess_SetsEngineRunEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &claudeRunner{cfg: &config{ClaudeCLI: script, Workdir: t.TempDir()}}
-	cmd, stdin, scanner, err := r.spawnSubprocess(context.Background(), "run-xyz")
+	cmd, stdin, scanner, err := r.spawnSubprocess(context.Background(), "run-xyz", "")
 	if err != nil {
 		t.Fatalf("spawnSubprocess: %v", err)
 	}

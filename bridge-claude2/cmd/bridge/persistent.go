@@ -92,7 +92,7 @@ func cleanInitialPrompt(prompt string) string {
 // queryRunner は claude に query を送信するインターフェース。
 // テスト時にモック可能にするために定義。
 type queryRunner interface {
-	query(ctx context.Context, prompt, sessionID string, tracker *activityTracker) (queryUsage, error)
+	query(ctx context.Context, prompt, sessionID, resumeSessionID string, tracker *activityTracker) (queryUsage, error)
 }
 
 // runPersistentTask は永続化タスクを実行する。
@@ -155,6 +155,12 @@ func runPersistentTask(
 		)
 	}
 
+	// issue #514: 継続ターンは前のターンの CLI session を --resume で引き継ぐ。
+	// session はこの関数のローカル変数にだけ持つ。どの経路で抜けても次のタスクからは参照できない。
+	// 継続ターンがあるのは完了マーカーが有効なときだけ。
+	resumeEnabled := markerEnabled && enableTaskResume()
+	var session taskSession
+
 	// 初回 prompt
 	var prompt string
 	if markerEnabled {
@@ -172,10 +178,14 @@ func runPersistentTask(
 	}
 
 	for turn := 0; turn < maxTurns && time.Now().Before(deadline); turn++ {
+		resumeID := session.id
 		if turn > 0 {
 			// 2回目以降は継続プロンプト
 			// issue #252 (Phase 2 テスト結果): 元のタスク内容を含めて、UUID mismatch 後の再出力を可能にする
-			if markerEnabled {
+			if resumeID != "" {
+				// issue #514: resume で文脈が戻るので元のタスクは付けない
+				prompt = resumedTurnPrompt(turn+1, maxTurns, marker)
+			} else if markerEnabled {
 				// SDK 仕様 (agent-hub-sdk PR #96): "TASK_COMPLETION_UUID: <uuid>" 形式
 				prompt = fmt.Sprintf(
 					"【継続ターン %d / %d】\n\n"+
@@ -212,13 +222,32 @@ func runPersistentTask(
 		}
 
 		// runner.query を呼び出して claude に問い合わせ
-		usage, err := runner.query(queryCtx, prompt, msg.Sender, tracker)
+		usage, err := runner.query(queryCtx, prompt, msg.Sender, resumeID, tracker)
+		if resumeEnabled {
+			slog.Info("[persistent] turn session",
+				"task_uuid", taskUUID, "turn", turn+1,
+				"resume_session_id", resumeID, "session_id", usage.SessionID)
+			// resume したターンの cost は session の累計で返るので、このターンの分に直す
+			usage.TotalCostUSD = session.observe(resumeID, usage)
+		}
 		// issue #267: telemetry span は query 成否に関わらず emit する
 		emitSpan(msg.ID, cfg.Model, usage)
 		// issue #264: inner session が他の inbound に返信/既読化した場合、次の GetMessages で
 		// 再 dispatch されないように記録する (runner が *claudeRunner の場合のみ)
 		if cr, ok := runner.(*claudeRunner); ok {
 			recordInnerHandled(cr, msg.ID, usage.InnerHandledIDs)
+		}
+
+		// issue #514: resume が始まらなかった (assistant イベントの前に失敗した) ときは、同じターンを
+		// fresh で 1 回だけやり直す。assistant イベントの後の失敗はツールを実行済みの可能性があるので
+		// やり直さない。停止と usage limit は fresh でも同じなので、下の通常のエラー処理に進む。
+		if err != nil && resumeID != "" && !usage.AssistantReceived &&
+			ctx.Err() == nil && detectLimit(err, time.Now()) == nil {
+			slog.Warn("[persistent] resume failed, falling back to fresh",
+				"task_uuid", taskUUID, "turn", turn+1, "resume_session_id", resumeID, "err", err)
+			session = taskSession{}
+			turn-- // ターン数は消費しない。時間予算の判定はそのまま効く
+			continue
 		}
 
 		if err != nil {

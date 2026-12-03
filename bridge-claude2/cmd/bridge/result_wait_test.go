@@ -298,7 +298,7 @@ func TestQuery_ParentCancelAfterResult_StopsWithoutLimit(t *testing.T) {
 		cancel()
 	}()
 	start := time.Now()
-	usage, err := runner.query(ctx, "prompt", "sess", &activityTracker{})
+	usage, err := runner.query(ctx, "prompt", "sess", "", &activityTracker{})
 	elapsed := time.Since(start)
 
 	if err != nil {
