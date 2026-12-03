@@ -73,7 +73,7 @@ func runQueryWithTimeout(t *testing.T, script string, timeout time.Duration) (ti
 	}
 	runner := &claudeRunner{cfg: cfg, mcpConfigPath: filepath.Join(dir, "mcp.json")}
 	start := time.Now()
-	_, err := runner.query(context.Background(), "run the long job", "sess", &activityTracker{})
+	_, err := runner.query(context.Background(), "run the long job", "sess", "", &activityTracker{})
 	return time.Since(start), err
 }
 

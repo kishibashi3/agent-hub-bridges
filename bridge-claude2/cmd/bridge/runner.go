@@ -13,7 +13,8 @@
 //
 // 文脈は 1 通ごとにゼロ (段 1、contextstage.go)。stdin の user message に per-sender の
 // session_id を入れているが、CLI はこの値で会話を復元しない (spawn ごとに新しい session が
-// 作られる。issue #406 で実機確認)。復元には --resume が要り、buildArgs はそれを渡さない。
+// 作られる。issue #406 で実機確認)。復元には --resume が要る。--resume を渡すのは永続化タスクの
+// 継続ターンだけで、同じ 1 通の中に限る (issue #514、taskresume.go)。
 //
 // blocking command 阻止 (issue #101, #345):
 // initialize で PreToolUse フックを登録し、CLI から届く hook_callback に deny を返す (hook.go)。
@@ -96,7 +97,9 @@ type streamEvent struct {
 	IsError bool   `json:"is_error"`
 	Result  string `json:"result"`
 	// RequestID / Request は type=="control_request" 用 (issue #345: PreToolUse フックの hook_callback)。
-	RequestID    string                  `json:"request_id,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+	// SessionID は system/init と result に載る CLI の session id (issue #514)。
+	SessionID    string                  `json:"session_id,omitempty"`
 	Request      json.RawMessage         `json:"request,omitempty"`
 	Message      *streamAssistantMessage `json:"message,omitempty"`
 	Usage        *streamUsage            `json:"usage,omitempty"`
@@ -159,6 +162,11 @@ type queryUsage struct {
 	CompletionMarkerUUID string
 	// ToolUses は tool_result まで観測できた tool_use の記録 (issue #510: child span 用)。
 	ToolUses []toolUseRecord
+	// SessionID は stream-json の system/init・result から取った CLI の session id (issue #514)。
+	SessionID string
+	// AssistantReceived は assistant イベントを 1 件以上受け取ったかどうか (issue #514)。
+	// false のまま query が失敗したなら、ツールはまだ実行されていないので、fresh でやり直せる。
+	AssistantReceived bool
 }
 
 // repliedTo は処理中の inbound msgID を caused_by に持つ send_message が
@@ -333,7 +341,9 @@ func (r *claudeRunner) restart(_ context.Context) error {
 // メッセージ受信ごとに新しい subprocess を spawn し、完了後に終了させる (on-demand)。
 // Python の ClaudeSDKClient.query(prompt, session_id=msg.sender) に相当。
 // 戻り値の queryUsage は telemetry.emitSpan に渡す (issue #267)。
-func (r *claudeRunner) query(ctx context.Context, prompt, sessionID string, tracker *activityTracker) (queryUsage, error) {
+// sessionID は stdin の user message に載せるだけで、CLI は会話の復元に使わない。
+// resumeSessionID が空でなければ --resume で CLI の session を引き継ぐ (issue #514)。
+func (r *claudeRunner) query(ctx context.Context, prompt, sessionID, resumeSessionID string, tracker *activityTracker) (queryUsage, error) {
 	// SubprocessTimeout の適用
 	queryCtx := ctx
 	if r.cfg.SubprocessTimeout > 0 {
@@ -343,7 +353,7 @@ func (r *claudeRunner) query(ctx context.Context, prompt, sessionID string, trac
 	}
 
 	runID := newEngineRunID(r.cfg.Participant)
-	cmd, stdinPipe, scanner, err := r.spawnSubprocess(queryCtx, runID)
+	cmd, stdinPipe, scanner, err := r.spawnSubprocess(queryCtx, runID, resumeSessionID)
 	if err != nil {
 		return queryUsage{IsError: true}, err
 	}
@@ -428,7 +438,7 @@ func (r *claudeRunner) query(ctx context.Context, prompt, sessionID string, trac
 // on-demand: 専用の subprocess を spawn する。
 func (r *claudeRunner) compact(ctx context.Context) (string, error) {
 	runID := newEngineRunID(r.cfg.Participant)
-	cmd, stdinPipe, scanner, err := r.spawnSubprocess(ctx, runID)
+	cmd, stdinPipe, scanner, err := r.spawnSubprocess(ctx, runID, "")
 	if err != nil {
 		return "", err
 	}
@@ -471,8 +481,9 @@ func (r *claudeRunner) compact(ctx context.Context) (string, error) {
 // spawnSubprocess は claude subprocess を起動して stdin/stdout を返す。
 // 呼び出し元が stdinPipe.Close() と cmd.Wait() を担当する。
 // runID は便ごとの印 (issue #377)。engine とツールの子に engineRunEnv として渡す。
-func (r *claudeRunner) spawnSubprocess(ctx context.Context, runID string) (*exec.Cmd, io.WriteCloser, *bufio.Scanner, error) {
-	args := r.buildArgs()
+// resumeSessionID は引き継ぐ CLI の session id (空なら新しい session。issue #514)。
+func (r *claudeRunner) spawnSubprocess(ctx context.Context, runID, resumeSessionID string) (*exec.Cmd, io.WriteCloser, *bufio.Scanner, error) {
+	args := r.buildArgs(resumeSessionID)
 	cmd := exec.CommandContext(ctx, r.cfg.ClaudeCLI, args...)
 	cmd.Dir = r.cfg.Workdir
 	cmd.Stderr = os.Stderr
@@ -758,7 +769,15 @@ func readUntilResult(ctx context.Context, scanner *bufio.Scanner, stdinWriter io
 			continue
 		}
 
+		// issue #514: 継続ターンの --resume に渡す session id
+		if (ev.Type == "system" && ev.Subtype == "init") || ev.Type == "result" {
+			if ev.SessionID != "" {
+				usage.SessionID = ev.SessionID
+			}
+		}
+
 		if ev.Type == "assistant" {
+			usage.AssistantReceived = true
 			// activity tracking: Claude が応答を生成中
 			if tracker != nil {
 				tracker.markActive()
@@ -913,7 +932,7 @@ func readUntilResultWithSummary(ctx context.Context, scanner *bufio.Scanner) (st
 }
 
 // buildArgs は claude CLI の引数リストを組み立てる。
-func (r *claudeRunner) buildArgs() []string {
+func (r *claudeRunner) buildArgs(resumeSessionID string) []string {
 	args := []string{
 		"--output-format", "stream-json",
 		"--verbose",
@@ -926,6 +945,9 @@ func (r *claudeRunner) buildArgs() []string {
 	}
 	for _, dir := range r.cfg.AddDirs {
 		args = append(args, "--add-dir", dir)
+	}
+	if resumeSessionID != "" {
+		args = append(args, "--resume", resumeSessionID)
 	}
 	return args
 }
