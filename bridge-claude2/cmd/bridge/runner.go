@@ -947,7 +947,8 @@ func (r *claudeRunner) buildArgs(resumeSessionID string) []string {
 		args = append(args, "--add-dir", dir)
 	}
 	if resumeSessionID != "" {
-		args = append(args, "--resume", resumeSessionID)
+		// = でつなぐ。別の引数にすると、- で始まる値が option として読まれうる (issue #517)
+		args = append(args, "--resume="+resumeSessionID)
 	}
 	return args
 }

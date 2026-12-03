@@ -226,7 +226,9 @@ func runPersistentTask(
 		if resumeEnabled {
 			slog.Info("[persistent] turn session",
 				"task_uuid", taskUUID, "turn", turn+1,
-				"resume_session_id", resumeID, "session_id", usage.SessionID)
+				"resume_session_id", resumeID, "session_id", usage.SessionID,
+				// CLI が返した生の値。span の cost_usd は下で差分に直す
+				"total_cost_usd", formatCost(usage.TotalCostUSD))
 			// resume したターンの cost は session の累計で返るので、このターンの分に直す
 			usage.TotalCostUSD = session.observe(resumeID, usage)
 		}
@@ -241,8 +243,10 @@ func runPersistentTask(
 		// issue #514: resume が始まらなかった (assistant イベントの前に失敗した) ときは、同じターンを
 		// fresh で 1 回だけやり直す。assistant イベントの後の失敗はツールを実行済みの可能性があるので
 		// やり直さない。停止と usage limit は fresh でも同じなので、下の通常のエラー処理に進む。
+		// SubprocessTimeout もやり直さない。やり直すと 1 ターンでタイムアウトの時間を 2 回使う (issue #517)。
 		if err != nil && resumeID != "" && !usage.AssistantReceived &&
-			ctx.Err() == nil && detectLimit(err, time.Now()) == nil {
+			ctx.Err() == nil && !errors.Is(err, errSubprocessTimeout) &&
+			detectLimit(err, time.Now()) == nil {
 			slog.Warn("[persistent] resume failed, falling back to fresh",
 				"task_uuid", taskUUID, "turn", turn+1, "resume_session_id", resumeID, "err", err)
 			session = taskSession{}

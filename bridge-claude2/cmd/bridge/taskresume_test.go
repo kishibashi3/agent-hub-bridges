@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,8 @@ import (
 	"testing"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 const resumeTestPrompt = "合言葉を決めてください"
@@ -148,6 +151,12 @@ func TestRunPersistentTask_ResumeNoFallback(t *testing.T) {
 			want:  []string{""},
 		},
 		{
+			name: "subprocess timeout",
+			steps: []resumeStep{okStep("s1"),
+				{err: fmt.Errorf("claude subprocess killed: %w", errSubprocessTimeout)}},
+			want: []string{"", "s1"},
+		},
+		{
 			name:  "usage limit",
 			steps: []resumeStep{okStep("s1"), {err: errors.New("You've hit your session limit · resets 3pm")}},
 			want:  []string{"", "s1"},
@@ -161,6 +170,84 @@ func TestRunPersistentTask_ResumeNoFallback(t *testing.T) {
 			}
 			assertResumeIDs(t, m, tc.want...)
 		})
+	}
+}
+
+// assistant イベントの前の失敗でも、停止 (ctx キャンセル) なら fallback しない。
+// Done() が閉じる ctx はループ先頭の確認でも抜けるので、fallback の条件を見るために
+// Err() だけが Canceled を返す stoppedCtx を使う。
+func TestRunPersistentTask_ResumeNoFallbackOnCancel(t *testing.T) {
+	setResumeEnv(t, "true", "true")
+	m := scriptedRunner(t, []resumeStep{okStep("s1"), {err: errors.New("claude subprocess killed")}})
+	msg := agenthub.Message{ID: "msg-1", Sender: "@peer"}
+	err := runPersistentTask(stoppedCtx{context.Background()}, nil, m, msg, resumeTestPrompt, &config{},
+		&activityTracker{}, newJournal(t.TempDir(), "test"))
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	assertResumeIDs(t, m, "", "s1")
+}
+
+// 完了マーカーが無効なら、resume の flag が有効でも --resume は渡らず、prompt も変わらない。
+func TestRunPersistentTask_ResumeWithoutMarker(t *testing.T) {
+	var prompts []string
+	for _, resume := range []string{"", "true"} {
+		setResumeEnv(t, "", resume)
+		m := scriptedRunner(t, []resumeStep{okStep("s1")})
+		if err := runResumeTask(t, m); err != nil {
+			t.Fatal(err)
+		}
+		assertResumeIDs(t, m, "")
+		prompts = append(prompts, m.prompts[0])
+	}
+	if prompts[0] != prompts[1] {
+		t.Errorf("prompt changed by resume flag:\n%q\n%q", prompts[0], prompts[1])
+	}
+}
+
+// span に載る cost は resume したターンでは差分になり、fallback で基準値は消える。
+func TestRunPersistentTask_ResumeSpanCost(t *testing.T) {
+	setResumeEnv(t, "true", "true")
+	t.Setenv("PERSISTENT_MAX_TURNS", "10")
+
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	prev := globalTracer
+	globalTracer = tp.Tracer("test")
+	defer func() { globalTracer = prev }()
+
+	costStep := func(sessionID string, total float64) resumeStep {
+		s := okStep(sessionID)
+		s.usage.TotalCostUSD = &total
+		return s
+	}
+	failed := resumeStep{usage: queryUsage{}, err: errors.New("resume failed")}
+	// fallback 後の fresh ターンが result を返さないと、基準値は上書きされない。
+	// fallback で消していなければ、次のターンは失敗前の累計 (5) との差分になる。
+	noResult := resumeStep{usage: queryUsage{SessionID: "f1", AssistantReceived: true}}
+	last := costStep("f1", 7)
+	last.done = true
+	m := scriptedRunner(t, []resumeStep{costStep("s1", 2), costStep("s1", 5), failed, noResult, last})
+
+	msg := agenthub.Message{ID: "550e8400-e29b-41d4-a716-446655440000", Sender: "@peer"}
+	if err := runPersistentTask(context.Background(), nil, m, msg, resumeTestPrompt, &config{},
+		&activityTracker{}, newJournal(t.TempDir(), "test")); err != nil {
+		t.Fatal(err)
+	}
+	assertResumeIDs(t, m, "", "s1", "s1", "", "f1")
+
+	var got []string
+	for _, s := range rec.Ended() {
+		cost := "-"
+		for _, a := range s.Attributes() {
+			if a.Key == "gen_ai.usage.cost_usd" {
+				cost = a.Value.Emit()
+			}
+		}
+		got = append(got, cost)
+	}
+	if want := []string{"2", "3", "-", "-", "-"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("span costs = %q, want %q", got, want)
 	}
 }
 
@@ -197,6 +284,11 @@ func TestTaskSessionObserveCost(t *testing.T) {
 	if got := s.observe("s", usage(1)); got != nil {
 		t.Errorf("non-cumulative value should be unknown, got %v", *got)
 	}
+	other := usage(10)
+	other.SessionID = "other"
+	if got := s.observe("s", other); got != nil {
+		t.Errorf("cost of another session should be unknown, got %v", *got)
+	}
 	if got := (&taskSession{}).observe("s", usage(1)); got != nil {
 		t.Errorf("unknown previous total should be unknown, got %v", *got)
 	}
@@ -216,7 +308,7 @@ func TestClaudeRunnerResume(t *testing.T) {
 	}
 	_, _, runner, _, _ := newTestEnv(t, script)
 
-	for _, resumeID := range []string{"", "prev-session"} {
+	for _, resumeID := range []string{"", "prev-session", "-dash"} {
 		usage, err := runner.query(context.Background(), "p", "sess", resumeID, &activityTracker{})
 		if err != nil {
 			t.Fatal(err)
@@ -229,10 +321,11 @@ func TestClaudeRunnerResume(t *testing.T) {
 			t.Fatal(err)
 		}
 		args := strings.Fields(string(data))
-		if i := slices.Index(args, "--resume"); resumeID == "" && i >= 0 {
+		isResume := func(a string) bool { return strings.HasPrefix(a, "--resume") }
+		if i := slices.IndexFunc(args, isResume); resumeID == "" && i >= 0 {
 			t.Errorf("unexpected --resume: %v", args)
-		} else if resumeID != "" && (i < 0 || i+1 >= len(args) || args[i+1] != resumeID) {
-			t.Errorf("want --resume %s: %v", resumeID, args)
+		} else if resumeID != "" && !slices.Contains(args, "--resume="+resumeID) {
+			t.Errorf("want --resume=%s: %v", resumeID, args)
 		}
 	}
 }
