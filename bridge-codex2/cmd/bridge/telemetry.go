@@ -1,7 +1,10 @@
 // telemetry.go — OTLP span emit for bridge-codex2
 //
 // bridge-claude2 の telemetry.go 相当 (issue #267)。
-// codex は token usage を JSON 出力しないため usage フィールドは基本的に 0。
+//
+// root span の gen_ai.usage.* は turn.completed.usage から取る (usage.go)。値が分からない便では
+// 属性を付けない。tool item ごとの child span "tool.<name>" の属性は bridge-claude2 (issue #510) と
+// 同じ: message.id / tool.name / duration_ms / tool.args.<key> (toolspan.go)。
 //
 // AGENT_HUB_TELEMETRY_URL 未設定の場合は全操作がサイレント skip (opt-in)。
 package main
@@ -26,8 +29,9 @@ import (
 )
 
 // queryUsage は runner.query() が返す token usage + エラー情報。
-// codex は token usage を出力しないため InputTokens / OutputTokens は常に 0。
 type queryUsage struct {
+	// UsageKnown は token 数が分かっているか (usage.go)。false なら下の 3 つは意味を持たない。
+	UsageKnown           bool
 	InputTokens          int
 	OutputTokens         int
 	CacheReadInputTokens int
@@ -42,6 +46,11 @@ type queryUsage struct {
 	// SkippedLines は上限超えで読み捨てた JSONL 行の数 (issue #433)。
 	// 完了を見落とした可能性があるため、通知の文言を弱めるのに使う。
 	SkippedLines int
+	// ToolUses は item.completed まで観測できた tool の記録 (issue #512: child span 用)。
+	ToolUses []toolUseRecord
+	// ThreadID と threadTotal は thread.started / turn.completed の値 (usage.go)。
+	ThreadID    string
+	threadTotal *codexUsage
 }
 
 // repliedTo は caused_by=msgID の send_message が成功していたかを返す。
@@ -143,16 +152,20 @@ func emitSpan(causedByID, model string, usage queryUsage) {
 	})
 	ctx := trace.ContextWithRemoteSpanContext(context.Background(), parentCtx)
 
-	_, span := globalTracer.Start(ctx, "bridge_codex2.send_message")
+	rootCtx, span := globalTracer.Start(ctx, "bridge_codex2.send_message")
 	defer span.End()
 
 	attrs := []attribute.KeyValue{
 		attribute.String("message.id", causedByID),
 		attribute.String("gen_ai.system", "openai"),
 		attribute.String("gen_ai.request.model", model),
-		attribute.Int("gen_ai.usage.input_tokens", usage.InputTokens),
-		attribute.Int("gen_ai.usage.output_tokens", usage.OutputTokens),
-		attribute.Int("gen_ai.usage.cache_read.input_tokens", usage.CacheReadInputTokens),
+	}
+	if usage.UsageKnown {
+		attrs = append(attrs,
+			attribute.Int("gen_ai.usage.input_tokens", usage.InputTokens),
+			attribute.Int("gen_ai.usage.output_tokens", usage.OutputTokens),
+			attribute.Int("gen_ai.usage.cache_read.input_tokens", usage.CacheReadInputTokens),
+		)
 	}
 	if usage.TotalCostUSD != nil {
 		attrs = append(attrs, attribute.Float64("gen_ai.usage.cost_usd", *usage.TotalCostUSD))
@@ -165,11 +178,41 @@ func emitSpan(causedByID, model string, usage queryUsage) {
 		span.SetStatus(codes.Ok, "")
 	}
 
+	emitToolSpans(rootCtx, causedByID, usage.ToolUses)
+
 	slog.Debug("[telemetry] span emitted",
 		"caused_by", causedByID,
 		"model", model,
+		"usage_known", usage.UsageKnown,
+		"input_tokens", usage.InputTokens,
+		"output_tokens", usage.OutputTokens,
+		"cache_read_tokens", usage.CacheReadInputTokens,
+		"tools", len(usage.ToolUses),
 		"is_error", usage.IsError,
 	)
+}
+
+// emitToolSpans は ctx の span を親に、tool item ごとの child span を出す (issue #512)。
+// 開始・終了時刻は codex の JSONL を読んだ時点のものを指定する。
+func emitToolSpans(ctx context.Context, causedByID string, tools []toolUseRecord) {
+	for _, tu := range tools {
+		_, child := globalTracer.Start(ctx, "tool."+tu.Name, trace.WithTimestamp(tu.Start))
+		attrs := []attribute.KeyValue{
+			attribute.String("message.id", causedByID),
+			attribute.String("tool.name", tu.Name),
+			attribute.Int64("duration_ms", max(0, tu.End.Sub(tu.Start).Milliseconds())),
+		}
+		for k, v := range tu.Args {
+			attrs = append(attrs, attribute.String("tool.args."+k, v))
+		}
+		child.SetAttributes(attrs...)
+		if tu.IsError {
+			child.SetStatus(codes.Error, "tool result error")
+		} else {
+			child.SetStatus(codes.Ok, "")
+		}
+		child.End(trace.WithTimestamp(tu.End))
+	}
 }
 
 func uuidToTraceID(uuidStr string) (trace.TraceID, error) {

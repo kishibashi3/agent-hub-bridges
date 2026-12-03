@@ -675,8 +675,7 @@ func updateRootSessionAfterQuery(runner *codexRunner, msg agenthub.Message) {
 	rootID := runner.currentRootResult.RootID
 	entry := runner.rootStore.get(rootID)
 
-	// token を加算 (codex は token usage を出力しないため、基本的に 0)
-	// TODO: prompt の長さから概算する、または codex の出力から抽出する
+	// token を加算 (usage.go。値が分からない便は 0)
 	inputTokens := runner.lastUsage.InputTokens
 	outputTokens := runner.lastUsage.OutputTokens
 	entry.CumulativeTokens += inputTokens + outputTokens
