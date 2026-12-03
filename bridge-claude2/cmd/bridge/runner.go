@@ -156,6 +156,8 @@ type queryUsage struct {
 	// stdout から [TASK_COMPLETE:$uuid] を検出した場合に設定される。
 	// 検出されなかった場合は空文字列。
 	CompletionMarkerUUID string
+	// ToolUses は tool_result まで観測できた tool_use の記録 (issue #510: child span 用)。
+	ToolUses []toolUseRecord
 }
 
 // repliedTo は処理中の inbound msgID を caused_by に持つ send_message が
@@ -708,6 +710,8 @@ func readUntilResult(ctx context.Context, scanner *bufio.Scanner, stdinWriter io
 	markAll := map[string]bool{}
 	// rc は Stop フックで処理中の依頼への返信を確かめる (issue #393)。ctx に依頼が無ければ常に許可。
 	rc := newReplyCheck(ctx)
+	// tools は child span 用に全 tool_use の所要時間を測る (issue #510)。
+	var tools toolTracker
 
 	for scanner.Scan() {
 		select {
@@ -737,6 +741,9 @@ func readUntilResult(ctx context.Context, scanner *bufio.Scanner, stdinWriter io
 		}
 
 		slog.Debug("runner: stream-json event", "type", ev.Type, "subtype", ev.Subtype)
+		if !isCompact {
+			tools.observe(ev, time.Now(), &usage.ToolUses)
+		}
 
 		// issue #345: control_request (PreToolUse の hook_callback 等) には必ず応答する。
 		// 応答しないと CLI はツール実行を止めたまま待ち続ける。

@@ -8,6 +8,13 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Added — bridge-claude2: tool_use ごとの child span (issue #510)
+
+root span の下に `tool.<name>` の span を出す (`message.id` / `tool.name` / `tool.args.<key>` / `duration_ms`)。`tool_result` が来なかった tool_use は出さない。
+- `tool.args.<key>` の値は、列挙した引数 (path / command / url / pattern / 宛先・message ID など) だけを出し、それ以外は `***`。Python 版 (機密らしい key 名だけを伏せる) より厳しい
+- 機密らしい文字列を含む値は丸ごと `***`。`command` は 2 行目以降・heredoc・空白を含む引用符の中身を落とし、`url` は userinfo / query / fragment を落とす
+- 値の検出はパターン一致なので、形の決まっていない secret は拾えない
+
 ### Fixed — systemd: bridge-claude2 の unit テンプレートと手順書
 
 - `TimeoutStopSec` を 30 から 2220 に延長。30 秒では drain (最大 2160 秒) の途中で強制終了される
