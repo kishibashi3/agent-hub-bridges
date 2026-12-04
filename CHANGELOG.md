@@ -8,6 +8,10 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Added — github-gateway: GitHub ゲートウェイ peer の骨格 (issue #407 I1)
+
+`packages/github-gateway` (Go)。非エージェント peer `@github` が DM の `/` コマンドを受け、表 (`policy.yaml`) で判定し、owner ごとの鍵 (構成 C0) で実行して SQLite に監査を残す。実行できる op は `/ping` と `issue.comment` だけ。既存の bridge の動作は変わらない (まだ起動していない)。
+
 ### Added — bridge-claude2: 永続化タスクの中だけの `--resume` (issue #514)
 
 `ENABLE_PERSISTENT_TASK_RESUME=true` (既定は無効) で、継続ターンが同じタスクの前のターンの CLI session を `--resume` する。完了マーカー (`ENABLE_PERSISTENT_TASK_COMPLETION_MARKER=true`) が有効なときだけ効く (無効なら起動ログに warning)。

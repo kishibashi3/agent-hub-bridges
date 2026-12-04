@@ -2,7 +2,7 @@
 
 GitHub への書き込みを受ける非エージェント peer `@github` (issue #407)。仕様は [`docs/design-github-gateway.md`](../../docs/design-github-gateway.md)。
 
-実装は分けて入れている途中で、いまあるのは DM 1 通を受けてから返信するまで (判定、実行、監査) まで。hub への接続と `main` はまだ無く、**起動できる binary は無い。** 実行できる op は `/ping` と `issue.comment` だけ。
+いまあるのは I1 (骨格) の範囲。実行できる op は `/ping` と `issue.comment` だけ。まだ起動していない (実物の hub と GitHub に繋いだ確認はしていない)。
 
 ## コマンド
 
@@ -19,6 +19,18 @@ GitHub への書き込みを受ける非エージェント peer `@github` (issue
 - 投稿する本文からは footer に似た行を除き、末尾に `@<from> via @github` を付ける
 - `/` で始まらない DM も断るが、返信は送り主ごとに 10 分に 1 回 (返信の往復を止めるため。監査には全部残る)
 - team 宛・broadcast は読み捨てる
+
+## 起動
+
+```sh
+make build
+AGENT_HUB_URL=... GITHUB_PAT=... ./github-gateway --config /path/to/config.yaml
+./github-gateway --config /path/to/config.yaml --check   # 設定・表・鍵の検証だけ (GitHub に繋ぐ。監査 DB は触らない)
+```
+
+- `GITHUB_PAT` は hub への接続用。GitHub への書き込みには使わない
+- `--participant` (既定 `github`) / `--display-name` / `--tenant` (既定 `AGENT_HUB_TENANT`) / `--version`
+- inbox は push の通知と 30 秒ごとの polling で読む。hub の session が壊れたら 5 秒おいて張り直す
 
 ## 設定
 
