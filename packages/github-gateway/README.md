@@ -56,7 +56,7 @@ AGENT_HUB_URL=... GITHUB_PAT=... ./github-gateway --config /path/to/config.yaml
 - `state`: `queued` → `running` → `done` / `failed` / `unknown`。断った依頼は `decision=denied`・`state=done`
 - 実行の前に監査に書けないときは実行せず、既読にもしない。`queued` のまま残った行の依頼は未読のままなので、再配送されたときに改めて判定する (有効期限を過ぎていれば `expired` で断る)
 - ゲートウェイ以外が依頼を既読にした場合 (`flush_messages`、手での `mark_as_read`、同じ handle で別の監査 DB を使うプロセス) は再配送されず、`queued` の行は残ったまま返信もしない。次の起動のときに、有効期限を過ぎた `queued` の行を `expired` で断って返信を残す。期限は受信時刻 (`received_at`) で測る。期限内の行は触らないので、再配送されなければその次の起動まで `queued` のまま
-- 起動時に断る行のうち、24 時間より前に受けたものには返信しない。op の無い行 (`/` で始まらない便と、op を読めない `/` コマンド) への返信は送り主ごとに 1 通
+- 起動時に断る行のうち、24 時間より前に受けたものには返信しない。op の無い行 (`/` で始まらない便と、op を読めない `/` コマンド) への返信は、1 回の起動につき送り主ごとに 1 通 (送った相手はメモリにだけ持つので、途中で落ちると次の起動でもう 1 通返すことがある)
 - GitHub に送った後で結果を監査に書けないときは、書き込みは済んでいることがある。行は `running` で残り、下の扱いになる
 - GitHub が鍵を拒んだ (401、rate limit でない 403) 依頼は `decision=allowed`・`state=failed`・`deny_reason=key-unavailable`
 - `running` のまま落ちた行は再実行せず `unknown` にして送り主に知らせる
