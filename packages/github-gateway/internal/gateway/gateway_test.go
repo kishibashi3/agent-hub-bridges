@@ -375,12 +375,15 @@ func TestStartupExpiresStaleQueuedRows(t *testing.T) {
 
 	var want, got []string
 	for _, r := range rows {
-		reason := ""
+		reason, decision := "", ""
 		if r.state == stateDone {
-			reason = reasonExpired
+			reason, decision = reasonExpired, decisionDenied
 		}
-		if s, d := e.col(r.id, "state"), e.col(r.id, "deny_reason"); s != r.state || d != reason {
-			t.Errorf("%s: state = %q, deny_reason = %q", r.id, s, d)
+		if s, d, c := e.col(r.id, "state"), e.col(r.id, "deny_reason"), e.col(r.id, "decision"); s != r.state || d != reason || c != decision {
+			t.Errorf("%s: state = %q, deny_reason = %q, decision = %q", r.id, s, d, c)
+		}
+		if reply := e.col(r.id, "reply"); (reply != "") != r.replied {
+			t.Errorf("%s: reply column = %q", r.id, reply)
 		}
 		if r.replied {
 			want = append(want, r.id)
@@ -398,8 +401,26 @@ func TestStartupExpiresStaleQueuedRows(t *testing.T) {
 		t.Errorf("replied to %v, want %v", got, want)
 	}
 
-	// 起動時の返信の後は、同じ送り主の `/` で始まらない便に間隔を空けるまで返さない
+	// 起動時に閉じた依頼が後から再配送されても、返信は増えず、既読にするだけ
 	n := len(e.hub.sent)
+	for _, r := range rows {
+		if r.state != stateDone {
+			continue
+		}
+		m := e.msg(r.from, "redelivered")
+		m.ID = r.id
+		if err := e.g.Handle(context.Background(), e.hub, m); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(e.hub.read, r.id) {
+			t.Errorf("%s: redelivery not marked as read", r.id)
+		}
+	}
+	if len(e.hub.sent) != n {
+		t.Errorf("reply on redelivery: %+v", e.hub.sent[n:])
+	}
+
+	// 起動時の返信の後は、同じ送り主の `/` で始まらない便に間隔を空けるまで返さない
 	e.send("@bridges-impl", "hi")
 	if len(e.hub.sent) != n {
 		t.Errorf("stray reply after startup: %+v", e.hub.sent[n:])

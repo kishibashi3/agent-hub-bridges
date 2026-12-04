@@ -120,7 +120,8 @@ func (g *Gateway) recover() error {
 // していると再配送されず、他に閉じる経路が無い。期限は受信時刻 (received_at) で測る。
 //
 // 返信は行に残す。ただし replyGiveUp より前に受けた行には残さない。op の無い行は
-// `/` で始まらない便を含むので、返信は送り主ごとに 1 通にする (strayReplyInterval)。
+// `/` で始まらない便を含むので、返信は 1 回の起動につき送り主ごとに 1 通にする。返した送り主は
+// strayAt に入れ、起動後の `/` で始まらない便にも strayReplyInterval の間は返さない。
 func (g *Gateway) expireQueued() error {
 	now := g.now()
 	ids, err := g.audit.queuedBefore(now.Add(-g.ttl))
