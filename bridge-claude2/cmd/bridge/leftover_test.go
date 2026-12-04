@@ -305,14 +305,20 @@ func TestResolveReapLeftovers(t *testing.T) {
 // exec の途中のプロセスは environ が空や途中までで読め、印が見えないことがある (CI で
 // TestQuery_ReapLeftoversOff_LogsOnly が落ちた原因)。collectLeftovers は 2 回目の走査で見つける。
 // 手元では /proc の走査が子に届く前に exec が終わって再現しないので、読み出しを差し替えて
-// 1 回目の読みを空・途中までにする。
+// 1 回目の読みを空・途中までにする。差し替える前の本物の読みが exec の途中に当たることもあるので、
+// 先に exec の完了を待つ。
 func TestCollectLeftovers_ChildMidExec(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		first func(full []byte) []byte
 	}{
 		{"empty", func([]byte) []byte { return nil }},
-		{"truncated", func(full []byte) []byte { return full[:bytes.LastIndex(full, []byte(engineRunEnv))] }},
+		{"truncated", func(full []byte) []byte {
+			if i := bytes.LastIndex(full, []byte(engineRunEnv)); i >= 0 {
+				return full[:i]
+			}
+			return full // 印の無い読みは、そのままで印が見えない
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := newEngineRunID("midexec")
@@ -330,7 +336,7 @@ func TestCollectLeftovers_ChildMidExec(t *testing.T) {
 				}
 				return b, nil
 			}
-			waitMarked(t, pid, run)
+			waitExecMarked(t, pid, "sleep", run)
 
 			if got := leftoverPIDs(findLeftovers(run)); got[pid] {
 				t.Fatalf("setup: the first scan should miss %d", pid)
@@ -343,16 +349,21 @@ func TestCollectLeftovers_ChildMidExec(t *testing.T) {
 	}
 }
 
-// waitMarked は pid の environ に run の印が見えるまで待つ (startMarked 直後は exec の途中のことがある)。
-func waitMarked(t *testing.T, pid int, run string) {
+// waitExecMarked は pid が comm への exec を終え、environ に run の印が見えるまで待つ。
+// exec の前の sh にも印があるので、印だけを待つと、直後の読みが exec の途中に当たりうる。
+// comm を先に読むので、comm が変わった後に見えた印は exec 後のもの。
+func waitExecMarked(t *testing.T, pid int, comm, run string) {
 	t.Helper()
 	want := []byte(engineRunEnvEntry(run))
+	dir := filepath.Join("/proc", strconv.Itoa(pid))
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ")); err == nil && hasEnvEntry(b, want) {
-			return
+		if c, err := os.ReadFile(filepath.Join(dir, "comm")); err == nil && strings.TrimSpace(string(c)) == comm {
+			if b, err := os.ReadFile(filepath.Join(dir, "environ")); err == nil && hasEnvEntry(b, want) {
+				return
+			}
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("mark of %d not visible", pid)
+	t.Fatalf("exec of %d to %s with mark not visible", pid, comm)
 }
