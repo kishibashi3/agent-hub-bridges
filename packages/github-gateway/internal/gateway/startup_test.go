@@ -55,17 +55,17 @@ func TestStartupValidation(t *testing.T) {
 		{"duplicate member", edit("policy.yaml", `"@planner":`, `"@reviewer":`), "already defined"},
 		{"scheduler member", edit("policy.yaml", `"@planner":`, `"@scheduler":`), "must not have a role"},
 		{"push without prefixes", edit("policy.yaml", `push: { branch_prefixes: ["feat/", "fix/", "docs/", "test/", "refactor/"] }`, ""), "branch_prefixes"},
-		{"repos without ops", edit("policy.yaml", "ntv-contech/frontend: { ops: [issue.comment, pr.comment, pr.create, pr.review, push] }", "ntv-contech/frontend: {}"), "ops is required"},
+		{"repos without ops", edit("policy.yaml", "org-b/app: { ops: [issue.comment, pr.comment, pr.create, pr.review, push] }", "org-b/app: {}"), "ops is required"},
 		{"version", edit("policy.yaml", "version: 2", "version: 1"), "version"},
 		{"second document", edit("policy.yaml", "version: 2", "version: 2\n---"), "policy"},
-		{"owner without key", edit("config.yaml", ", ntv-contech: ntv-contech }", " }"), "has no key"},
+		{"owner without key", edit("config.yaml", ", org-b: org-b }", " }"), "has no key"},
 		{"key for unknown owner", edit("config.yaml", "owner_key: {", "owner_key: { other: kishibashi3,"), "not in policy owners"},
 		{"unknown key name", edit("config.yaml", "owner_key: { kishibashi3: kishibashi3", "owner_key: { kishibashi3: other"), "no such key"},
 		{"no policy_repo", edit("config.yaml", "policy_repo: kishibashi3/agent-hub-gateway-policy", ""), "required"},
 		{"app provider", edit("config.yaml", "provider: pat", "provider: app"), "must be pat"},
 		{"key file mode", token(tokenK, 0o640), "mode must be 600"},
 		{"empty key file", token("\n", 0o600), "exactly one token"},
-		{"two tokens in a file", token(tokenK+"\n"+tokenN+"\n", 0o600), "exactly one token"},
+		{"two tokens in a file", token(tokenK+"\n"+tokenB+"\n", 0o600), "exactly one token"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeFiles(t)
@@ -85,7 +85,7 @@ func TestKeysAreSelectedByOwnerAndNotPrinted(t *testing.T) {
 	}
 	for owner, want := range map[string]struct{ id, token string }{
 		"kishibashi3": {"pat:kishibashi3", tokenK},
-		"ntv-contech": {"pat:ntv-contech", tokenN},
+		"org-b":       {"pat:org-b", tokenB},
 	} {
 		k := keys[owner]
 		if k.ID != want.id || k.token != want.token {
@@ -109,14 +109,14 @@ func TestJudge(t *testing.T) {
 	}
 	for _, tc := range []struct{ from, op, owner, repo, want string }{
 		{"@bridges-impl", opIssueComment, "kishibashi3", "agent-hub", ""},
-		{"@ntv-planner", opIssueComment, "ntv-contech", "frontend", ""},
+		{"@b-planner", opIssueComment, "org-b", "app", ""},
 		{"@stranger", opIssueComment, "kishibashi3", "agent-hub", reasonNoRole},
 		{"@scheduler", opIssueComment, "kishibashi3", "agent-hub", reasonNoRole},
-		{"@bridges-impl", opIssueComment, "ntv-contech", "frontend", reasonOwnerNotAllowed},
+		{"@bridges-impl", opIssueComment, "org-b", "app", reasonOwnerNotAllowed},
 		{"@bridges-impl", opIssueComment, "someone", "repo", reasonOwnerNotAllowed},
 		{"@bridges-impl", opPRMerge, "kishibashi3", "agent-hub", reasonOpNotInRole},
-		{"@ntv-planner", opPRMerge, "ntv-contech", "frontend", reasonOpNotInRepo},
-		{"@ntv-planner", opPRMerge, "ntv-contech", "other", ""},
+		{"@b-planner", opPRMerge, "org-b", "app", reasonOpNotInRepo},
+		{"@b-planner", opPRMerge, "org-b", "other", ""},
 		{"@bridges-impl", opIssueComment, "kishibashi3", "agent-hub-gateway-policy", reasonOpNotInRepo},
 	} {
 		if got := p.Judge(tc.from, tc.op, tc.owner, tc.repo, cfg.PolicyRepo); got != tc.want {

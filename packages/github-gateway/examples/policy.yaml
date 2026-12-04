@@ -3,7 +3,7 @@ version: 2
 
 owners:
   kishibashi3: {}
-  ntv-contech: {}
+  org-b: {}
 
 roles:
   review: { ops: [pr.review, pr.comment, issue.comment] }
@@ -13,12 +13,12 @@ roles:
   plan:   { ops: [pr.merge, issue.close, issue.create, issue.comment, pr.comment, issue.label] }
 
 members:
-  "@reviewer":           { role: review, owners: [kishibashi3] }
-  "@planner":            { role: plan,   owners: [kishibashi3] }
-  "@bridges-impl":       { role: impl,   owners: [kishibashi3] }
-  "@ntv-reviewer":       { role: review, owners: [ntv-contech] }
-  "@ntv-planner":        { role: plan,   owners: [ntv-contech] }
-  "@ntv-frontend-coder": { role: impl,   owners: [ntv-contech] }
+  "@reviewer":     { role: review, owners: [kishibashi3] }
+  "@planner":      { role: plan,   owners: [kishibashi3] }
+  "@bridges-impl": { role: impl,   owners: [kishibashi3] }
+  "@b-reviewer":   { role: review, owners: [org-b] }
+  "@b-planner":    { role: plan,   owners: [org-b] }
+  "@b-coder":      { role: impl,   owners: [org-b] }
 
 repos:
-  ntv-contech/frontend: { ops: [issue.comment, pr.comment, pr.create, pr.review, push] }
+  org-b/app: { ops: [issue.comment, pr.comment, pr.create, pr.review, push] }

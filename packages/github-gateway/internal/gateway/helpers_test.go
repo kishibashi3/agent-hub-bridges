@@ -8,7 +8,7 @@ import (
 
 const (
 	tokenK = "tok-kishibashi3"
-	tokenN = "tok-ntv"
+	tokenB = "tok-b"
 )
 
 func write(t *testing.T, path, content string, mode os.FileMode) {
@@ -38,8 +38,8 @@ keys:
   provider: pat
   pats:
     kishibashi3: { path: token-k, account: kishibashi3, kind: oauth }
-    ntv-contech: { path: token-n, account: k-ishibashi-ntv, kind: oauth }
-  owner_key: { kishibashi3: kishibashi3, ntv-contech: ntv-contech }
+    org-b: { path: token-b, account: account-b, kind: oauth }
+  owner_key: { kishibashi3: kishibashi3, org-b: org-b }
 `
 
 // writeFiles は検証を通る設定・表・token ファイルを一時 dir に置く。
@@ -48,7 +48,7 @@ func writeFiles(t *testing.T) string {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "policy.yaml"), examplePolicy(t), 0o644)
 	write(t, filepath.Join(dir, "token-k"), tokenK+"\n", 0o600)
-	write(t, filepath.Join(dir, "token-n"), tokenN+"\n", 0o600)
+	write(t, filepath.Join(dir, "token-b"), tokenB+"\n", 0o600)
 	write(t, filepath.Join(dir, "config.yaml"), testConfig, 0o644)
 	return dir
 }

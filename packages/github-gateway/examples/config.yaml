@@ -7,6 +7,6 @@ request_ttl: 30m                                     # 省略時 30m
 keys:
   provider: pat                                      # 構成 C0
   pats:
-    kishibashi3: { path: /path/to/token-kishibashi3,     account: kishibashi3,     kind: oauth }
-    ntv-contech: { path: /path/to/token-k-ishibashi-ntv, account: k-ishibashi-ntv, kind: oauth }
-  owner_key: { kishibashi3: kishibashi3, ntv-contech: ntv-contech }
+    kishibashi3: { path: /path/to/token-kishibashi3, account: kishibashi3, kind: oauth }
+    org-b:       { path: /path/to/token-account-b,   account: account-b,   kind: oauth }
+  owner_key: { kishibashi3: kishibashi3, org-b: org-b }
