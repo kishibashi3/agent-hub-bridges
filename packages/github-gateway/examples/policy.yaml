@@ -1,0 +1,24 @@
+# 形の例 (docs/design-github-gateway.md §3.2)。実際の表は専用 repo に置き、中身は S0 で決める。
+version: 2
+
+owners:
+  kishibashi3: {}
+  ntv-contech: {}
+
+roles:
+  review: { ops: [pr.review, pr.comment, issue.comment] }
+  impl:
+    ops: [issue.create, issue.comment, pr.create, pr.comment, push]
+    push: { branch_prefixes: ["feat/", "fix/", "docs/", "test/", "refactor/"] }
+  plan:   { ops: [pr.merge, issue.close, issue.create, issue.comment, pr.comment, issue.label] }
+
+members:
+  "@reviewer":           { role: review, owners: [kishibashi3] }
+  "@planner":            { role: plan,   owners: [kishibashi3] }
+  "@bridges-impl":       { role: impl,   owners: [kishibashi3] }
+  "@ntv-reviewer":       { role: review, owners: [ntv-contech] }
+  "@ntv-planner":        { role: plan,   owners: [ntv-contech] }
+  "@ntv-frontend-coder": { role: impl,   owners: [ntv-contech] }
+
+repos:
+  ntv-contech/frontend: { ops: [issue.comment, pr.comment, pr.create, pr.review, push] }

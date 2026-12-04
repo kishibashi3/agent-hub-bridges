@@ -2,7 +2,7 @@
 
 GitHub への書き込みを 1 つの非エージェント peer に通し、**DM の送り主の役（role）と、書き込み先の owner（org / user）で、許す操作と使う鍵を切り替える**。
 
-- 状態: **設計のみ。実装はしていない。**
+- 状態: **実装中。** `packages/github-gateway` に I1 (受付・判定・鍵の選択・監査、op は `/ping` と `issue.comment`) がある。まだ起動していない。実装との差は同 package の README
 - 正本の依頼: kishibashi3/agent-hub-bridges#407（制約の追加: [権限表のメンテ](https://github.com/kishibashi3/agent-hub-bridges/issues/407#issuecomment-7116121242) / [App を使う・使わないの両方](https://github.com/kishibashi3/agent-hub-bridges/issues/407#issuecomment-7116190995) / [範囲に ntv-contech を入れる・複雑にしない](https://github.com/kishibashi3/agent-hub-bridges/issues/407#issuecomment-7189759185)）
 - **2026-11-26 の見直し**: 範囲に `ntv-contech` を入れた（旧 §6 S4 の「範囲外」を取り消し）。kishibashi3 が挙げた止めたいこと 3 つは**例**で、範囲の上限でも最初の段の目標でもない（本人の訂正、逐語:「最低限じゃない。それはあくまで例だ」）。**何を止めるかは表の作り方（§3.2.1）で決め、例はその表で断られることを確かめる試験に使う。** 役ごとの鍵・表のメンテの機械提案・inbound は後の段（段 2）に回し、読み取り専用の鍵（R1）は S3 の前に入れる（理由は §6.1）
 - **#73 は「どれを採るか」ではなくなった。** 鍵の供給は App でも PAT でも動く構成にする（§7）。#73 の答えで決まるのは「App を使う構成のときの App の数・権限・入れ先」だけ

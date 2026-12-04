@@ -1,0 +1,200 @@
+package gateway
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"syscall"
+	"time"
+
+	_ "modernc.org/sqlite" // database/sql driver "sqlite"
+)
+
+const (
+	stateQueued  = "queued"
+	stateRunning = "running"
+	stateDone    = "done"
+	stateFailed  = "failed"
+	stateUnknown = "unknown"
+
+	decisionAllowed = "allowed"
+	decisionDenied  = "denied"
+
+	// replyGiveUp を過ぎた依頼の返信は再送しない。
+	replyGiveUp = 24 * time.Hour
+)
+
+// 列は設計書 §3.5。error_detail (GitHub の応答の原文) と reply / replied_at (返信の再送) を足している。
+const schema = `
+CREATE TABLE IF NOT EXISTS audit (
+  msg_id            TEXT PRIMARY KEY,
+  caused_by         TEXT NOT NULL DEFAULT '',
+  received_at       TEXT NOT NULL,
+  started_at        TEXT NOT NULL DEFAULT '',
+  finished_at       TEXT NOT NULL DEFAULT '',
+  "from"            TEXT NOT NULL,
+  op                TEXT NOT NULL DEFAULT '',
+  owner             TEXT NOT NULL DEFAULT '',
+  repo              TEXT NOT NULL DEFAULT '',
+  target            TEXT NOT NULL DEFAULT '',
+  args_digest       TEXT NOT NULL DEFAULT '',
+  decision          TEXT NOT NULL DEFAULT '',
+  deny_reason       TEXT NOT NULL DEFAULT '',
+  role              TEXT NOT NULL DEFAULT '',
+  policy_sha        TEXT NOT NULL DEFAULT '',
+  key_id            TEXT NOT NULL DEFAULT '',
+  token_scope       TEXT NOT NULL DEFAULT '',
+  state             TEXT NOT NULL,
+  http_status       INTEGER NOT NULL DEFAULT 0,
+  github_request_id TEXT NOT NULL DEFAULT '',
+  result_url        TEXT NOT NULL DEFAULT '',
+  error_detail      TEXT NOT NULL DEFAULT '',
+  reply             TEXT NOT NULL DEFAULT '',
+  replied_at        TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS audit_pending_reply ON audit(replied_at) WHERE replied_at = '';
+`
+
+// Audit は監査の記録。1 依頼 1 行。
+type Audit struct {
+	db   *sql.DB
+	lock *os.File
+}
+
+type row struct {
+	msgID, causedBy, receivedAt, from   string
+	op, owner, repo, target, argsHash   string
+	decision, denyReason, role          string
+	policySHA, keyID, tokenScope        string
+	state, finishedAt, reply, repliedAt string
+}
+
+// OpenAudit は監査 DB を開く。同じ DB を 2 つのプロセスが使うと、
+// 片方の実行中の行をもう片方が unknown にしてしまうので、lock を取る。
+func OpenAudit(path string) (*Audit, error) {
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("audit lock: %w", err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("audit lock %s.lock: another gateway is using this database: %w", path, err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("audit: %w", err)
+	}
+	f.Close()
+	db, err := sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath()+"?_pragma=busy_timeout(5000)&_pragma=synchronous(FULL)")
+	if err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("audit: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		lock.Close()
+		return nil, fmt.Errorf("audit schema: %w", err)
+	}
+	return &Audit{db: db, lock: lock}, nil
+}
+
+// Close は DB と lock を閉じる。
+func (a *Audit) Close() error { return errors.Join(a.db.Close(), a.lock.Close()) }
+
+// insert は queued の行を足す。msg_id がもう有れば何もしない。
+func (a *Audit) insert(r row) error {
+	_, err := a.db.Exec(`INSERT INTO audit (msg_id, caused_by, received_at, "from", op, owner, repo, target, args_digest, state)
+		VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(msg_id) DO NOTHING`,
+		r.msgID, r.causedBy, r.receivedAt, r.from, r.op, r.owner, r.repo, r.target, r.argsHash, stateQueued)
+	return err
+}
+
+func (a *Audit) get(msgID string) (row, error) {
+	r := row{msgID: msgID}
+	err := a.db.QueryRow(`SELECT caused_by, received_at, "from", op, owner, repo, target, args_digest, decision,
+		deny_reason, role, policy_sha, key_id, token_scope, state, finished_at, reply, replied_at
+		FROM audit WHERE msg_id = ?`, msgID).Scan(
+		&r.causedBy, &r.receivedAt, &r.from, &r.op, &r.owner, &r.repo, &r.target, &r.argsHash, &r.decision,
+		&r.denyReason, &r.role, &r.policySHA, &r.keyID, &r.tokenScope, &r.state, &r.finishedAt, &r.reply, &r.repliedAt)
+	return r, err
+}
+
+// deny は queued の行を断りで閉じる。
+func (a *Audit) deny(msgID, reason, role, policySHA, reply, now string) error {
+	return a.transition(msgID, stateQueued, `decision=?, deny_reason=?, role=?, policy_sha=?, reply=?, finished_at=?, state=?`,
+		decisionDenied, reason, role, policySHA, reply, now, stateDone)
+}
+
+// start は queued の行を running にする。実行の前に必ず通る。
+func (a *Audit) start(msgID, role, policySHA, keyID, scope, now string) error {
+	return a.transition(msgID, stateQueued, `decision=?, role=?, policy_sha=?, key_id=?, token_scope=?, started_at=?, state=?`,
+		decisionAllowed, role, policySHA, keyID, scope, now, stateRunning)
+}
+
+// finish は running の行を結果で閉じる。
+func (a *Audit) finish(msgID string, res result, reply, now string) error {
+	return a.transition(msgID, stateRunning,
+		`state=?, http_status=?, github_request_id=?, result_url=?, error_detail=?, reply=?, finished_at=?`,
+		res.state, res.httpStatus, res.requestID, res.url, res.detail, reply, now)
+}
+
+// allowWithoutWrite は GitHub に何も書かないコマンド (/ping) の行を閉じる。
+func (a *Audit) allowWithoutWrite(msgID, role, policySHA, reply, now string) error {
+	return a.transition(msgID, stateQueued, `decision=?, role=?, policy_sha=?, reply=?, finished_at=?, state=?`,
+		decisionAllowed, role, policySHA, reply, now, stateDone)
+}
+
+func (a *Audit) transition(msgID, from, set string, args ...any) error {
+	res, err := a.db.Exec(`UPDATE audit SET `+set+` WHERE msg_id=? AND state=?`, append(args, msgID, from)...)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("audit: %s is not in state %s", msgID, from)
+	}
+	return nil
+}
+
+// running は running のまま残っている行の msg_id。
+func (a *Audit) running() ([]string, error) {
+	return a.ids(`SELECT msg_id FROM audit WHERE state = ? ORDER BY received_at`, stateRunning)
+}
+
+// pendingReplies は返信をまだ送れていない行の msg_id。
+func (a *Audit) pendingReplies(now time.Time) ([]string, error) {
+	return a.ids(`SELECT msg_id FROM audit WHERE replied_at = '' AND reply <> '' AND finished_at >= ? ORDER BY finished_at`,
+		stamp(now.Add(-replyGiveUp)))
+}
+
+func (a *Audit) ids(query string, args ...any) ([]string, error) {
+	rows, err := a.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+func (a *Audit) replied(msgID, now string) error {
+	_, err := a.db.Exec(`UPDATE audit SET replied_at=? WHERE msg_id=?`, now, msgID)
+	return err
+}
+
+// stamp は監査の時刻表記 (RFC 3339 UTC、秒の小数は 3 桁固定で文字列順 = 時刻順)。
+func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
