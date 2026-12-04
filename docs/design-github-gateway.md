@@ -3,8 +3,9 @@
 GitHub への書き込みを 1 つの非エージェント peer に通し、**DM の送り主の役（role）と、書き込み先の owner（org / user）で、許す操作と使う鍵を切り替える**。
 
 - 状態: **設計のみ。実装はしていない。**
-- 正本の依頼: kishibashi3/agent-hub-bridges#407（制約の追加: [権限表のメンテ](https://github.com/kishibashi3/agent-hub-bridges/issues/407#issuecomment-7116121242) / [App を使う・使わないの両方](https://github.com/kishibashi3/agent-hub-bridges/issues/407#issuecomment-7116190995) / [範囲に ntv-contech を入れる・複雑にしない](https://github.com/kishibashi3/agent-hub-bridges/issues/407#issuecomment-7189759185)）
-- **2026-11-26 の見直し**: 範囲に `ntv-contech` を入れた（旧 §6 S4 の「範囲外」を取り消し）。kishibashi3 が挙げた止めたいこと 3 つは**例**で、範囲の上限でも最初の段の目標でもない（本人の訂正、逐語:「最低限じゃない。それはあくまで例だ」）。**何を止めるかは表の作り方（§3.2.1）で決め、例はその表で断られることを確かめる試験に使う。** 役ごとの鍵・表のメンテの機械提案・inbound は後の段（段 2）に回し、読み取り専用の鍵（R1）は S3 の前に入れる（理由は §6.1）
+- 正本の依頼: kishibashi3/agent-hub-bridges#407（制約の追加: [権限表のメンテ](https://github.com/kishibashi3/agent-hub-bridges/issues/407#issuecomment-7116121242) / [App を使う・使わないの両方](https://github.com/kishibashi3/agent-hub-bridges/issues/407#issuecomment-7116190995) / [範囲に 2 つ目の owner を入れる・複雑にしない](https://github.com/kishibashi3/agent-hub-bridges/issues/407#issuecomment-7189759185)）
+- **2026-11-26 の見直し**: 範囲に `org-b` を入れた（旧 §6 S4 の「範囲外」を取り消し）。kishibashi3 が挙げた止めたいこと 3 つは**例**で、範囲の上限でも最初の段の目標でもない（本人の訂正、逐語:「最低限じゃない。それはあくまで例だ」）。**何を止めるかは表の作り方（§3.2.1）で決め、例はその表で断られることを確かめる試験に使う。** 役ごとの鍵・表のメンテの機械提案・inbound は後の段（段 2）に回し、読み取り専用の鍵（R1）は S3 の前に入れる（理由は §6.1）
+- **owner 名の書き方（2026-12-04）**: `kishibashi3` 以外の owner は実名を書かず、`org-b`（owner）・`account-b`（その owner の鍵のアカウント）・`org-b/app`（狭める repo の例）・`@b-planner` などの handle で書く。設計の範囲（owner 2 つ、表と鍵は owner ごと）は変えていない。実際の owner 名・handle は表（private の専用 repo、§3.8）にだけ書く
 - **#73 は「どれを採るか」ではなくなった。** 鍵の供給は App でも PAT でも動く構成にする（§7）。#73 の答えで決まるのは「App を使う構成のときの App の数・権限・入れ先」だけ
 - 時刻は RFC 3339 UTC で書く
 
@@ -22,13 +23,13 @@ kishibashi3 が挙げた止めたいこと（2026-11-26）は**例**で、範囲
 
 | | 止めたいことの例 | 表のどこで断るか（理由） | 鍵の上限（§7.3） |
 |---|---|---|---|
-| ① | NTV 以外の peer が `ntv-contech/*` に書き込む | owner の割り当て（`owner-not-allowed`） | 鍵の選び方の不具合には効く（`kishibashi3` の token から `ntv-contech` は見えない）。表の誤りには効かない |
-| ② | NTV の peer が `kishibashi3/*` に書き込む | owner の割り当て（`owner-not-allowed`） | 効く（`k-ishibashi-ntv` の token は `kishibashi3` の repo に READ だけ） |
-| ③ | `ntv-contech/frontend` に、許していない操作をする | repo を狭める（`op-not-in-repo`）。役に無い op は `op-not-in-role`、戻せない op はゲートウェイの op として作らない（`bad-args`） | 効かない（`k-ishibashi-ntv` は frontend の ADMIN） |
+| ① | org-b 以外の peer が `org-b/*` に書き込む | owner の割り当て（`owner-not-allowed`） | 鍵の選び方の不具合には効く（`kishibashi3` の token から `org-b` は見えない）。表の誤りには効かない |
+| ② | org-b の peer が `kishibashi3/*` に書き込む | owner の割り当て（`owner-not-allowed`） | 効く（`account-b` の token は `kishibashi3` の repo に READ だけ） |
+| ③ | `org-b/app` に、許していない操作をする | repo を狭める（`op-not-in-repo`）。役に無い op は `op-not-in-role`、戻せない op はゲートウェイの op として作らない（`bad-args`） | 効かない（`account-b` は `org-b/app` の ADMIN） |
 
-- **鍵はいまある token 2 本で始める。owner ごとに 1 本**（`kishibashi3` → `kishibashi3/*`、`k-ishibashi-ntv` → `ntv-contech/*`）。どちらも OAuth token（scope `repo` を含む）で fine-grained ではないので、**操作の制限は表だけが持つ**（§7.1 の C0）。owner を足すのは表と鍵の設定に 1 行ずつ足すだけにする（§3.2）。S3 の前に、owner ごとの読み取り専用の鍵を 1 本ずつ足す（S3 で書き込みの鍵を外すと読み取りも消えるため。§6.1）
+- **鍵はいまある token 2 本で始める。owner ごとに 1 本**（`kishibashi3` → `kishibashi3/*`、`account-b` → `org-b/*`）。どちらも OAuth token（scope `repo` を含む）で fine-grained ではないので、**操作の制限は表だけが持つ**（§7.1 の C0）。owner を足すのは表と鍵の設定に 1 行ずつ足すだけにする（§3.2）。S3 の前に、owner ごとの読み取り専用の鍵を 1 本ずつ足す（S3 で書き込みの鍵を外すと読み取りも消えるため。§6.1）
 - **表の制限が本当に効くのは S3（peer から書き込みの資格情報を外す）以降。** 例の①〜③も、例に無いものも同じ。S1・S2 の間は、どの peer も `~/.config/gh/hosts.yml` の token 2 本を自分で使えるので、ゲートウェイの判定は**助言・警告**にすぎない。S3 の前提 #409（peer と鍵を別の uid に分ける）の担当は別途決める（§6）
-- **S3 の後も、送り主の名乗り替え（§1.3）が残る間は表は破れる。** 例えば NTV 以外の peer が NTV の peer の handle を名乗れば、ゲートウェイはその handle の owner と役で通してしまう。塞ぐのは hub 側の handle ごとの資格情報（#391 / #409、§5.1）
+- **S3 の後も、送り主の名乗り替え（§1.3）が残る間は表は破れる。** 例えば org-b 以外の peer が org-b の peer の handle を名乗れば、ゲートウェイはその handle の owner と役で通してしまう。塞ぐのは hub 側の handle ごとの資格情報（#391 / #409、§5.1）
 
 以下は段 1・段 2 を通した設計の全体。
 
@@ -39,7 +40,7 @@ kishibashi3 が挙げた止めたいこと（2026-11-26）は**例**で、範囲
 5. **ゲートウェイを入れただけでは何も守れない。** 各 peer が `gh` と共有トークンを持ったままなら、ゲートウェイは助言にすぎない。**外す段（S3）と、その前提になる「peer と鍵を別の uid に分ける」ことを段の中に入れた**（§6）。uid を分ける作業は #409（担当未定）で、S3 はそれが終わるまで始められない
 6. **「絶対に事故が起きない」とはならない。** 残るもの: ゲートウェイの設定誤り／相手と鍵の対応の誤り／迂回。さらに、**今の hub では送り主の名乗りを偽れる**（§1.3）。これは「対応の誤り」と「迂回」の両方につながる。残るものは §5 にまとめた
 7. **人・CI・ゲートウェイを通らない peer との競合は守れない**（§5.2）
-8. **ゲートウェイが詰まり所になる。** 落ちると `kishibashi3/*` と `ntv-contech/*` への peer の書き込みが全部止まる（§5.3）
+8. **ゲートウェイが詰まり所になる。** 落ちると `kishibashi3/*` と `org-b/*` への peer の書き込みが全部止まる（§5.3）
 
 ---
 
@@ -50,11 +51,11 @@ kishibashi3 が挙げた止めたいこと（2026-11-26）は**例**で、範囲
 観測: この host（bridge host）の作業ツリーとコード、#73・#391・#398 の operator / planner の観測。2026-11-24 時点。
 
 - 全 bridge の内側プロセスが `gh` を使える。認証は `~/.config/gh/hosts.yml` の `kishibashi3` トークン。scope は `admin:public_key` `delete_repo` `gist` `read:org` `repo` `project`（#398）。**どの peer も、どの repo に対しても、merge・削除を含めて何でもできる**
-- `hosts.yml` には **`k-ishibashi-ntv` の token も入っている**（2026-11-26 に `gh auth status` で確かめた。scope `gist` `read:org` `repo` `workflow`）。`ntv-contech/*` を触る peer はこちらを使う。2 本とも同じファイルにあるので、どの peer も両方の owner に書ける
+- `hosts.yml` には **`account-b` の token も入っている**（2026-11-26 に `gh auth status` で確かめた。scope `gist` `read:org` `repo` `workflow`）。`org-b/*` を触る peer はこちらを使う。2 本とも同じファイルにあるので、どの peer も両方の owner に書ける
 - git の push も `gh` を credential helper にしている環境では同じトークンを通る（#73 の 2026-10-30 コメント、論点 C）
 - 全 peer が同じアカウントなので、GitHub 上の author は全部 `kishibashi3`。人と AI の区別も、どの peer かの区別も GitHub 側に残らない。role は footer の文字でしか分からない
 - 作者が自分の PR を approve できないため、formal な approve が使えず `LGTM ✅` コメントで代用している
-- **`gh` の設定（どのアカウントが active か）が全 peer で共有されている。** 1 つの session が `gh auth switch` すると、他の peer の書き込み先の名義も変わる。**この設計を書いている最中に実際に起きた**（2026-11-24）: operator の session が `gh` の active アカウントを切り替えて元に戻した結果、active が `k-ishibashi-ntv` になっており、`kishibashi3` の repo への操作が通らなかった。`GH_TOKEN=$(gh auth token -u kishibashi3)` をコマンドごとに付けて、共有設定は書き換えずに回避した。**peer ごとに鍵を持たせず、鍵の選択をゲートウェイに集める**のはこれをなくすためでもある（#391 も同じ問題を直す対象にしている）
+- **`gh` の設定（どのアカウントが active か）が全 peer で共有されている。** 1 つの session が `gh auth switch` すると、他の peer の書き込み先の名義も変わる。**この設計を書いている最中に実際に起きた**（2026-11-24）: operator の session が `gh` の active アカウントを切り替えて元に戻した結果、active が `account-b` になっており、`kishibashi3` の repo への操作が通らなかった。`GH_TOKEN=$(gh auth token -u kishibashi3)` をコマンドごとに付けて、共有設定は書き換えずに回避した。**peer ごとに鍵を持たせず、鍵の選択をゲートウェイに集める**のはこれをなくすためでもある（#391 も同じ問題を直す対象にしている）
 
 ### 1.2 既にあるもの
 
@@ -153,7 +154,7 @@ version: 2
 # 書き込み先の owner（org / user）。owner を足すときはここに 1 行と、鍵の設定（§7.1）に 1 行
 owners:
   kishibashi3: {}
-  ntv-contech: {}
+  org-b: {}
   # 表を置く専用 repo（§3.8）の owner も、その repo への書き込みはコードで断る
 
 # 役の種類。許す op の組だけを持つ。peer の名前も owner も出てこない
@@ -168,13 +169,13 @@ members:
   "@reviewer":           { role: review, owners: [kishibashi3] }
   "@planner":            { role: plan,   owners: [kishibashi3] }
   "@bridges-impl":       { role: impl,   owners: [kishibashi3] }
-  "@ntv-reviewer":       { role: review, owners: [ntv-contech] }
-  "@ntv-planner":        { role: plan,   owners: [ntv-contech] }
-  "@ntv-frontend-coder": { role: impl,   owners: [ntv-contech] }
+  "@b-reviewer":       { role: review, owners: [org-b] }
+  "@b-planner":        { role: plan,   owners: [org-b] }
+  "@b-coder": { role: impl,   owners: [org-b] }
 
 # repo ごとの op の上限。役の ops との積をとる（狭めるだけで、広げられない）
 repos:
-  ntv-contech/frontend: { ops: [issue.comment, pr.comment, pr.create, pr.review, push] }   # 例。中身は §10.2 の 3
+  org-b/app: { ops: [issue.comment, pr.comment, pr.create, pr.review, push] }   # 例。中身は §10.2 の 3
 ```
 
 **判定**（全部通ったときだけ実行する。既定拒否）:
@@ -186,7 +187,7 @@ repos:
 
 - **owner を足すのは設定の追加だけ**: `owners` に 1 行、鍵の設定（§7.1）に 1 行、その owner を触る peer の `owners` に足す。役も判定のコードも変えない。どれも**広げる変更**（§3.8）
 - **`repos` は狭めるだけ。** 役が許していない op を `repos` に書いても通らない（積をとるため）。`repos` に無い repo は役の `ops` がそのまま上限になる
-- 1 peer が 2 つの owner を触る（`owners: [kishibashi3, ntv-contech]`）ことは表の形としては書ける。**書くと「1 peer 1 owner」（§3.2.1 の手順 1）の例外になる**ので、そういう peer を作るかは kishibashi3 が決める（広げる変更）。いまの fleet ではどちらか片方を触る peer だけを想定している
+- 1 peer が 2 つの owner を触る（`owners: [kishibashi3, org-b]`）ことは表の形としては書ける。**書くと「1 peer 1 owner」（§3.2.1 の手順 1）の例外になる**ので、そういう peer を作るかは kishibashi3 が決める（広げる変更）。いまの fleet ではどちらか片方を触る peer だけを想定している
 - 旧版の `repo_groups` はやめた。repo の束は owner で足りる（owner の中で特定の repo を狭めたいときは `repos`）
 - **1 peer に役は 1 つ。** 2 つの役の op が要る peer が出たら、両方を含む役を作る（例の `plan`）。1 peer に複数の役を許すと、どの鍵を使うかが曖昧になる（1 便目の「2 件以上当たったら設定誤り」はこの制約で起きなくなる）
 - **rule に peer 名を書く例外は作らない。** 1 体だけに要る op は、その 1 体のために役を 1 つ作る（それが例外だと表の上で見える）
@@ -214,7 +215,7 @@ kishibashi3 が挙げた 3 つ（§0 の①〜③）は止めたいことの**�
 |---|---|---|
 | 誰の作業か → どの owner に書いてよいか | ①②（owner をまたぐ書き込み） | `members[].owners` |
 | 何の作業か → どの op が要るか | （③の「許していない操作」の中身） | `roles[].ops` |
-| どこに → 影響の大きい repo は狭める | ③（`ntv-contech/frontend`） | `repos` |
+| どこに → 影響の大きい repo は狭める | ③（`org-b/app`） | `repos` |
 
 **手順**（S0 で表の初版を作るとき・peer や owner を足すとき）:
 
@@ -224,17 +225,17 @@ kishibashi3 が挙げた 3 つ（§0 の①〜③）は止めたいことの**�
    - **状態を決める**: `pr.review` / `pr.merge` / `issue.close` / `issue.reopen` / `issue.label`
    - **戻せない・設定を変える**: issue の削除、branch や ref の削除、コメントの削除、`variable set`、`workflow run`、Projects の作成・項目の追加、repo の設定、webhook など。**ゲートウェイの op として作らない**ので、どの役にも書けない（表に書いても起動時の検証が未知の op 名で落とす）。要るときは人が自分で行う。§11.4 の「表に入れないほうがよい候補」と同じ
 3. **役の ops を決める。** その役の peer が §11 の集計で実際に使っている op だけを入れる（上の 3 つ目は除く）。使っていない op は入れない。足りなければ断られた記録から足す（§3.8。段 1 では人が読んで PR にする）
-4. **狭める repo を決める。** 次のどれかに当たる repo を `repos` に載せる: (a) owner（kishibashi3 か、その owner の責任者）が名指しした、(b) main の変更がそのまま顧客や本番に出る、(c) public。載せた repo では、**「状態を決める」op を外すのを既定**にし、残す op は 1 つずつ理由を書く。`ntv-contech/frontend` は (a) で載る。(b)(c) に当たる repo があるかは確かめていない（S0 で kishibashi3 が決める。§10.2 の 3）
+4. **狭める repo を決める。** 次のどれかに当たる repo を `repos` に載せる: (a) owner（kishibashi3 か、その owner の責任者）が名指しした、(b) main の変更がそのまま顧客や本番に出る、(c) public。載せた repo では、**「状態を決める」op を外すのを既定**にし、残す op は 1 つずつ理由を書く。`org-b/app` は (a) で載る。(b)(c) に当たる repo があるかは確かめていない（S0 で kishibashi3 が決める。§10.2 の 3）
 5. **表で変えられない断り**（コードに固定）: 表を置いた repo への書き込み（§3.8）、保護 branch・既定 branch への push、force push、`.github/workflows/` を変える push（§3.7）、`owners` に無い owner への書き込み
 
 **例と、例に無いものが、この表でどう断られるか**（表は §3.2 の形の例。理由の語は §3.4）:
 
 | 依頼 | 断る手順 | 理由 | S3 の前 |
 |---|---|---|---|
-| ① `@bridges-impl` → `ntv-contech/<repo>` に `issue.comment` | 1（`@bridges-impl` の owners は `kishibashi3` だけ） | `owner-not-allowed` | 助言 |
-| ② `@ntv-planner` → `kishibashi3/agent-hub` に `pr.merge` | 1 | `owner-not-allowed`（鍵も READ だけ） | 助言 |
-| ③ `@ntv-planner` → `ntv-contech/frontend` に `pr.merge` | 4（frontend の `ops` に `pr.merge` が無い） | `op-not-in-repo` | 助言 |
-| ③ `@ntv-frontend-coder` → `ntv-contech/frontend` に `issue.close` | 3（`impl` の役に無い） | `op-not-in-role` | 助言 |
+| ① `@bridges-impl` → `org-b/<repo>` に `issue.comment` | 1（`@bridges-impl` の owners は `kishibashi3` だけ） | `owner-not-allowed` | 助言 |
+| ② `@b-planner` → `kishibashi3/agent-hub` に `pr.merge` | 1 | `owner-not-allowed`（鍵も READ だけ） | 助言 |
+| ③ `@b-planner` → `org-b/app` に `pr.merge` | 4（`org-b/app` の `ops` に `pr.merge` が無い） | `op-not-in-repo` | 助言 |
+| ③ `@b-coder` → `org-b/app` に `issue.close` | 3（`impl` の役に無い） | `op-not-in-role` | 助言 |
 | （例に無い）`@bridges-impl` → `kishibashi3/agent-hub` に `pr.merge` | 3 | `op-not-in-role` | 助言 |
 | （例に無い）だれか → issue の削除・`variable set` | 2（op として無い） | `bad-args` | 助言 |
 | （例に無い）`@bridges-impl` → `main` に push | 5 | `bad-args` | 助言 |
@@ -281,7 +282,7 @@ SQLite（ゲートウェイの uid だけが書ける。**#409 で uid を分け
 | `deny_reason` | §3.4 の語彙 |
 | `role` | 送り主に当たった役 |
 | `policy_sha` | 判定に使った表の commit sha（§3.8 の反映） |
-| `key_id` / `token_scope` | 使った鍵（段 1 は `pat:kishibashi3` / `pat:ntv-contech` のような owner の ID。段 2 は `app:bot` / `pat:impl@kishibashi3` など。値は持たない）と、絞った権限・repo（PAT のときは鍵に付けた上限をそのまま書く） |
+| `key_id` / `token_scope` | 使った鍵（段 1 は `pat:kishibashi3` / `pat:org-b` のような owner の ID。段 2 は `app:bot` / `pat:impl@kishibashi3` など。値は持たない）と、絞った権限・repo（PAT のときは鍵に付けた上限をそのまま書く） |
 | `state` | `queued` → `running` → `done` / `failed` / `unknown` |
 | `http_status` / `github_request_id` | GitHub の応答（`X-GitHub-Request-Id`） |
 | `result_url` | できたコメント・PR・merge commit の URL |
@@ -292,7 +293,7 @@ SQLite（ゲートウェイの uid だけが書ける。**#409 で uid を分け
 
 ### 3.6 読み取り
 
-> **S3 の前に入れる（段 2 には回さない）。** S1・S2 では peer は今の `gh` を持ったままなので、読み取りは今のまま。C0 の鍵は OAuth token（classic と同じく `repo` scope が読み書き両方）なので、読み取り専用の鍵にはならない。**S3 で書き込みの資格情報を外すと読み取りも一緒に消える**ので、S3 の前に読み取りの手段が要る。R1 にする: owner ごとに読み取り専用の fine-grained PAT を 1 本ずつ（いまは 2 本）作る。R2（読み取りもゲートウェイに通す）は採らない。読み取りは `gh` 呼び出しの 9 割（§11）で、全部通すとゲートウェイが詰まり所として大きくなりすぎる。`ntv-contech` の org 方針で fine-grained PAT が使えない場合だけ、その owner を R2 にする（未確認。§10.2 の 12）
+> **S3 の前に入れる（段 2 には回さない）。** S1・S2 では peer は今の `gh` を持ったままなので、読み取りは今のまま。C0 の鍵は OAuth token（classic と同じく `repo` scope が読み書き両方）なので、読み取り専用の鍵にはならない。**S3 で書き込みの資格情報を外すと読み取りも一緒に消える**ので、S3 の前に読み取りの手段が要る。R1 にする: owner ごとに読み取り専用の fine-grained PAT を 1 本ずつ（いまは 2 本）作る。R2（読み取りもゲートウェイに通す）は採らない。読み取りは `gh` 呼び出しの 9 割（§11）で、全部通すとゲートウェイが詰まり所として大きくなりすぎる。`org-b` の org 方針で fine-grained PAT が使えない場合だけ、その owner を R2 にする（未確認。§10.2 の 12）
 
 読み取り（`gh pr view` / `gh pr diff` / `gh pr checks` / `gh api` の GET）は peer の作業のほとんどを占める（未集計、S1 で測る）。これを全部ゲートウェイに通すと詰まり所が大きくなるので、2 案:
 
@@ -430,7 +431,7 @@ App なしの inbound で変わるもの:
 
 守られない:
 
-- **ゲートウェイを通らない経路との競合**: kishibashi3 本人の操作（`k-ishibashi-ntv` での操作を含む）、GitHub Actions / CI、S3 までの間に `gh` を直接使う peer。これらとゲートウェイの書き込みの順序は保証できない（sha 付き merge を除く）
+- **ゲートウェイを通らない経路との競合**: kishibashi3 本人の操作（`account-b` での操作を含む）、GitHub Actions / CI、S3 までの間に `gh` を直接使う peer。これらとゲートウェイの書き込みの順序は保証できない（sha 付き merge を除く）
 - **判断の競合**: 2 つの peer が同じ issue を同時に直し始める、といった作業の重複。GitHub API の順序の問題ではないので、直列にしても防げない
 - **対象をまたぐ順序**: PR A の merge と PR B の作成の順序はキューが別なので保証しない
 - **ゲートウェイに届く前の順序**: hub に先に届いた DM が先に処理される保証は、hub の配送順に依る
@@ -447,7 +448,7 @@ App なしの inbound で変わるもの:
 
 | 止まるもの | いつから |
 |---|---|
-| peer からの `kishibashi3/*` と `ntv-contech/*` への書き込み全部（コメント・issue・PR・review・merge・push(P1)） | すぐ（S3 の後。S2 までは peer が `gh` を持っているので止まらない） |
+| peer からの `kishibashi3/*` と `org-b/*` への書き込み全部（コメント・issue・PR・review・merge・push(P1)） | すぐ（S3 の後。S2 までは peer が `gh` を持っているので止まらない） |
 | 読み取り（段 2 で R1 にした場合） | 渡したトークンの期限が切れたとき（App の構成で最長 1 時間後） |
 | `@gh-watch` の通知 | 止まらない（別プロセス） |
 
@@ -465,12 +466,12 @@ App なしの inbound で変わるもの:
 
 #407 の制約（`agent-hub-roles-kaz/CLAUDE.md` §「破壊的更新は段階的 deprecation で（いきなり壊さない）」）に従い、いきなり `gh` を取り上げない。各段は **1 体で実機確認 → 残り** の順（staged rollout）。
 
-**範囲は `kishibashi3/*` と `ntv-contech/*` の両方**（2026-11-26 に旧 S4「`ntv-*` を触る bridge は範囲外」を取り消した）。S1〜S3 は両方の owner の peer に同じ順で当てる。owner が増えたら、その owner の peer も同じ段を踏む。
+**範囲は `kishibashi3/*` と `org-b/*` の両方**（2026-11-26 に旧 S4「`org-b` を触る bridge は範囲外」を取り消した）。S1〜S3 は両方の owner の peer に同じ順で当てる。owner が増えたら、その owner の peer も同じ段を踏む。
 
 | 段 | やること | peer の `gh` | 抜ける条件 | 戻し方 |
 |---|---|---|---|---|
-| **S0** | 本 doc。鍵の構成は段 1 では C0（いまある token 2 本、owner ごと。§7.1）に決まった。表（§3.2）の中身を決める: NTV の peer の一覧、`ntv-contech/frontend` の op の上限（§10.2 の 3） | 今のまま | 表の初版が専用 repo に merge される（kishibashi3 本人。§3.8） | — |
-| **S1 観測** | ゲートウェイを起動し、`/ping` と `issue.comment` だけを、各 owner の 1 体ずつ（例: `@bridges-impl` と NTV の peer 1 体）から使う。§3.2.1 の表の依頼（例の①〜③と、例に無いもの）をわざと送り、表のとおりの理由で断られることも確かめる。同時に、peer が `gh` で何をしているかを session 記録から集計する（op 表の根拠） | 今のまま | op 表が集計で裏付けられる。待ち時間・失敗率が測れている | ゲートウェイを止める（peer は `gh` を持ったまま） |
+| **S0** | 本 doc。鍵の構成は段 1 では C0（いまある token 2 本、owner ごと。§7.1）に決まった。表（§3.2）の中身を決める: org-b の peer の一覧、`org-b/app` の op の上限（§10.2 の 3） | 今のまま | 表の初版が専用 repo に merge される（kishibashi3 本人。§3.8） | — |
+| **S1 観測** | ゲートウェイを起動し、`/ping` と `issue.comment` だけを、各 owner の 1 体ずつ（例: `@bridges-impl` と org-b の peer 1 体）から使う。§3.2.1 の表の依頼（例の①〜③と、例に無いもの）をわざと送り、表のとおりの理由で断られることも確かめる。同時に、peer が `gh` で何をしているかを session 記録から集計する（op 表の根拠） | 今のまま | op 表が集計で裏付けられる。待ち時間・失敗率が測れている | ゲートウェイを止める（peer は `gh` を持ったまま） |
 | **S2 併用** | peer の書き込みを順にゲートウェイに切り替える（persona doc / bridge の指示を変える）。`gh` はまだ持っている。`gh` で書き込もうとしたら PreToolUse フックで**警告して**ゲートウェイを案内する（拒否はまだしない）。planner の LGTM 判定をゲートウェイの footer に切り替える（§3.1） | 持っている（**ゲートウェイは助言**） | 迂回の件数（§9 M2）が 1 週間 0 | 指示とフックを戻す（peer ごと） |
 | **S3 外す** | peer から書き込みの資格情報を外す: ①`GH_TOKEN`（IAT モード）を渡さない ②`hosts.yml`（token 2 本とも）を peer の uid から読めなくする ③peer の `gh` は読み取りだけで動かす（R1 の読み取り鍵を S3 の前に入れる。§3.6・§10.2 の 12） ④ゲートウェイの鍵ファイル・監査 DB・起動設定・コードを peer から読み書きできなくする。**2 つに分ける**: S3a は peer ごとの flag（例: bridge の `--gateway-only`）で上の ①〜③ を切り替え、元の資格情報は消さずに残す。S3b は S3a で問題が出ないことをログで確かめてから元の資格情報を消す | **書けない** | 迂回の件数が 0 のまま、peer の作業が回る | S3a: その peer の flag を戻して respawn（元の資格情報は残っている）。S3b の後は戻せない（資格情報の作り直しになる）ので、S3b は S3a を全 peer で 1 日以上回してから |
 
@@ -504,7 +505,7 @@ kishibashi3 の要件「あまり複雑にはしたくない」に合わせ、�
 | | S1・S2 | S3 の後（#409 の後） |
 |---|---|---|
 | owner をまたぐ書き込み（例 ①②） | 助言。peer は `hosts.yml` の token 2 本を自分で使える | 止まる（表 + 鍵の上限。②は鍵でも止まる、①は鍵の選び方の不具合にだけ鍵が効く）。名乗り替え（§1.3）は残る |
-| 狭めた repo の許していない操作（例 ③） | 助言 | 止まる（表だけ。鍵は frontend の admin 権限を持つので、ゲートウェイの不具合や表の誤りには上限が無い） |
+| 狭めた repo の許していない操作（例 ③） | 助言 | 止まる（表だけ。鍵は `org-b/app` の admin 権限を持つので、ゲートウェイの不具合や表の誤りには上限が無い） |
 | 役に無い op・作っていない op（例に無いもの） | 助言 | 止まる（表とゲートウェイの op の語彙。鍵の上限は無い） |
 
 ---
@@ -523,7 +524,7 @@ kishibashi3 の要件（2026-11-23）: 「appって、お客さん環境で使�
 
 | 構成 | 供給元 | 役 → 鍵 | 名義の数 |
 |---|---|---|---|
-| **C0. いまある token（段 1）** | `pat` | 役に関係なく **owner ごとに 1 本**: `kishibashi3` → `kishibashi3` の token、`ntv-contech` → `k-ishibashi-ntv` の token。どちらも `gh auth login` の OAuth token（scope `repo` を含む。`kishibashi3` 側は `delete_repo` なども） | owner ごとに 1（`kishibashi3` / `k-ishibashi-ntv`）。どちらも人のアカウント |
+| **C0. いまある token（段 1）** | `pat` | 役に関係なく **owner ごとに 1 本**: `kishibashi3` → `kishibashi3` の token、`org-b` → `account-b` の token。どちらも `gh auth login` の OAuth token（scope `repo` を含む。`kishibashi3` 側は `delete_repo` なども） | owner ごとに 1（`kishibashi3` / `account-b`）。どちらも人のアカウント |
 | **A. App 2 つ** | `app` | `review` → Reviewer App、他の役 → bot App | 2（`AgentHub [bot]` / `AgentHub Reviewer [bot]`） |
 | **B. App 1 つ** | `app` | 全役 → bot App | 1 |
 | **C. PAT** | `pat` | 役ごとに 1 本の fine-grained PAT（§7.3）。全部同じアカウントで作る | 1（PAT を作ったアカウント） |
@@ -536,8 +537,8 @@ keys:
   provider: pat                 # 構成 C0（段 1）
   pats:
     kishibashi3: { path: /…/token-kishibashi3,     account: kishibashi3,     kind: oauth }
-    ntv-contech: { path: /…/token-k-ishibashi-ntv, account: k-ishibashi-ntv, kind: oauth }
-  owner_key: { kishibashi3: kishibashi3, ntv-contech: ntv-contech }   # 表の owners と同じ集合でないと起動しない
+    org-b: { path: /…/token-account-b, account: account-b, kind: oauth }
+  owner_key: { kishibashi3: kishibashi3, org-b: org-b }   # 表の owners と同じ集合でないと起動しない
 ```
 
 - C0 の鍵は `hosts.yml` から**写して**ゲートウェイの鍵ファイルに置く（ゲートウェイは `gh` の共有設定を読まない。§1.1 の `gh auth switch` に巻き込まれないため）。写した値は `hosts.yml` の値と同じなので、S3 で peer から `hosts.yml` を外すまでは peer も同じ鍵を持っている（§6.1）
@@ -605,9 +606,9 @@ keys:
 
 **段 1（C0）: owner ごとに 1 本。** いまある 2 本は OAuth token（classic と同じく scope 単位）で、repo も op も絞れない。役ごとに鍵を分けても上限は変わらないので、分けない。**op の制限はゲートウェイの表だけが持つ。** 鍵が上限として効くのは owner をまたぐ書き込みだけで、2026-11-26 に確かめた範囲では:
 
-- `kishibashi3` の token からは `ntv-contech` の repo が 1 つも見えない（`gh repo list ntv-contech` が 0 件、`gh repo view ntv-contech/frontend` が「Could not resolve to a Repository」）→ 表が誤って NTV 以外の peer に `ntv-contech` を許しても、`kishibashi3` の鍵では書けない。ただしゲートウェイは owner で鍵を選ぶので、`ntv-contech` 宛ての依頼には `k-ishibashi-ntv` の鍵が使われる。**①の鍵の上限が効くのは「鍵の選び方の不具合」に対してで、表の `members` の誤りに対しては効かない**
-- `k-ishibashi-ntv` の token は、見える `kishibashi3/*` の repo 28 個すべてで `viewerPermission` が `READ` → ②は鍵の上限でも止まる（コラボレーターを足せば変わる。足すのは広げる変更と同じく kishibashi3 本人の判断）
-- `k-ishibashi-ntv` は `ntv-contech/frontend` で `ADMIN` → ③に鍵の上限は無い。表だけが止める
+- `kishibashi3` の token からは `org-b` の repo が 1 つも見えない（`gh repo list org-b` が 0 件、`gh repo view org-b/app` が「Could not resolve to a Repository」）→ 表が誤って org-b 以外の peer に `org-b` を許しても、`kishibashi3` の鍵では書けない。ただしゲートウェイは owner で鍵を選ぶので、`org-b` 宛ての依頼には `account-b` の鍵が使われる。**①の鍵の上限が効くのは「鍵の選び方の不具合」に対してで、表の `members` の誤りに対しては効かない**
+- `account-b` の token は、見える `kishibashi3/*` の repo 28 個すべてで `viewerPermission` が `READ` → ②は鍵の上限でも止まる（コラボレーターを足せば変わる。足すのは広げる変更と同じく kishibashi3 本人の判断）
+- `account-b` は `org-b/app` で `ADMIN` → ③に鍵の上限は無い。表だけが止める
 
 **段 1 の S3 の前に足す鍵: owner ごとに読み取り専用の鍵 1 本**（§3.6 R1・§6.1）。書き込みの鍵とは別に持ち、`token.read` で peer に渡す。
 
@@ -660,7 +661,7 @@ keys:
 
 | | 何を | どう測る | 目標 |
 |---|---|---|---|
-| M1 | `kishibashi3/*` と `ntv-contech/*` の書き込みのうちゲートウェイ経由の割合（owner ごとに出す） | **GitHub 側の書き込み（コメント・PR・review・merge）を集め、監査の `result_url` と突き合わせる。** 監査にあればゲートウェイ経由。鍵の種類によらず同じ測り方（App の構成なら author が bot かどうかでも分かるが、それに頼らない） | S2 の終わりで、peer の書き込みはほぼ全部ゲートウェイ経由 |
+| M1 | `kishibashi3/*` と `org-b/*` の書き込みのうちゲートウェイ経由の割合（owner ごとに出す） | **GitHub 側の書き込み（コメント・PR・review・merge）を集め、監査の `result_url` と突き合わせる。** 監査にあればゲートウェイ経由。鍵の種類によらず同じ測り方（App の構成なら author が bot かどうかでも分かるが、それに頼らない） | S2 の終わりで、peer の書き込みはほぼ全部ゲートウェイ経由 |
 | M2 | 迂回の件数 | M1 で集めた書き込みのうち、**監査の `result_url` に無いもの**（§7.2 と同じ定義。footer は peer が付けなければ数えられないので使わない）。ここから人（kishibashi3 本人）と CI の書き込みを除く。CI は author（`github-actions[bot]` 等）で除ける。人の書き込みは、名義が 1 つの構成では author で分けられないので、peer の session 記録（§11 と同じ材料）に当たる操作があるかで分ける。S2 では PreToolUse フックの警告件数も | S3 の後 0 |
 | M3 | 拒否の件数 | 監査の `decision=denied` を送り主・理由ごとに | 0 にはならない。理由の内訳を見て、表の不足か peer の誤りかを分ける |
 | M4 | 待ちと失敗 | 監査の `started_at - received_at`、`finished_at - started_at` の p50 / p95、`failed` / `unknown` の件数 | S1 で基準値をとる |
@@ -680,7 +681,7 @@ keys:
 | メンテの値 | **K = 3・窓 14 日、N = 60 日**（§3.8） | §11 の頻度。運用で直す |
 | 置く host | **bridge host**。鍵はゲートウェイ専用の uid だけが読める | P1 の bundle をファイルで受け渡すので peer と同じ host が要る。Pi5 に置いても peer の uid から ssh で辿れる（§6）ので隔離は増えない。Pi5 はメモリが逼迫している。**条件（鍵を peer と別 uid で持てる）は、#409 で peer の uid を `docker` / `sudo` から外して初めて満たせる** |
 | 鍵の混ぜ方 | 操作ごとに鍵を混ぜない（§7.1） | どの鍵で通ったかが追えなくなる |
-| 範囲と段 1（**kishibashi3、2026-11-26**） | 範囲は `kishibashi3/*` と `ntv-contech/*`（owner は将来増える前提）。止めたいこと 3 つ（§0 の①〜③）は**例**で、上限でも段 1 の目標でもない（本人の訂正）。何を止めるかは表の作り方（§3.2.1）で決める。鍵は C0（いまある token 2 本、owner ごと）。段の分け方は本設計で決めた: 役ごとの鍵・機械提案・inbound は段 2、R1 は S3 の前（§6.1） | issuecomment-7189759185（2026-11-26 に「例」へ書き直された版） |
+| 範囲と段 1（**kishibashi3、2026-11-26**） | 範囲は `kishibashi3/*` と `org-b/*`（owner は将来増える前提）。止めたいこと 3 つ（§0 の①〜③）は**例**で、上限でも段 1 の目標でもない（本人の訂正）。何を止めるかは表の作り方（§3.2.1）で決める。鍵は C0（いまある token 2 本、owner ごと）。段の分け方は本設計で決めた: 役ごとの鍵・機械提案・inbound は段 2、R1 は S3 の前（§6.1） | issuecomment-7189759185（2026-11-26 に「例」へ書き直された版） |
 | 表の repo | 表は専用 repo に置き、ゲートウェイがその main から自分で読む（operator はファイルを置かない）。表を置いた repo への書き込みは表の中身に関係なくコードで断る（§3.8） | 表が自分を広げる経路を持たない。merge されていない表を読ませない |
 
 ### 10.2 決めていないこと
@@ -688,13 +689,13 @@ keys:
 | # | 何を | 誰が・いつ |
 |---|---|---|
 | 1 | **段 2 でどの構成に移るか**（§7.1 の A / B / C / C′）。段 1 は C0 に決まった（§10.1）。どれを選んでもゲートウェイの外の振る舞いは同じ | kishibashi3。段 2 に入るとき |
-| 2 | #73: App を使う構成のときの App の数・権限・入れ先（§7.5）。`ntv-contech` に入れるかを含む | 1 に従属。A か B のときだけ |
-| 3 | 役の種類と、役ごとにどの op を許すか（§3.2 の表の中身）。peer をどの役と owner に割り当てるか（**どの peer が NTV か**。2026-11-26 の `get_participants` では `@ntv-*` の 9 体と `@cae-coder` が `ntv-contech` の repo を触る名前に見えるが、確かめていない）。**`ntv-contech/frontend` で許す op**（③の中身） | §11 の集計を根拠に決める。既定は拒否。owner の割り当てと frontend の上限は広げる変更なので kishibashi3（S0 で表の初版として） |
+| 2 | #73: App を使う構成のときの App の数・権限・入れ先（§7.5）。`org-b` に入れるかを含む | 1 に従属。A か B のときだけ |
+| 3 | 役の種類と、役ごとにどの op を許すか（§3.2 の表の中身）。peer をどの役と owner に割り当てるか（**どの peer が `org-b` の peer か**。確かめていない）。**`org-b/app` で許す op**（③の中身） | §11 の集計を根拠に決める。既定は拒否。owner の割り当てと `org-b/app` の上限は広げる変更なので kishibashi3（S0 で表の初版として） |
 | 5 | 狭める PR の merge を planner の L0 にしてよいか（§3.8。広げる PR は kishibashi3 本人だけ） | operator が planner に回す（締める方向なので kishibashi3 の GO は不要） |
 | 8 | operator に非常口を持たせるか（§5.3。§3.8 の「operator も自分の行を広げられない」と合わせて決める） | **kishibashi3**（operator の権限を緩める話なので operator は決められない） |
 | 9 | uid の分け方 | **#409**。担当未定 |
 | 11 | C′ で machine user を作るか（無料の範囲では名義は 2 つまで。§7.4） | 1 に従属。C′ のときだけ |
-| 12 | **S3 の読み取りは R1 に決めた**（§3.6・§6.1）。決めていないのは、`ntv-contech` の org 方針で読み取り専用の fine-grained PAT が使えるか（承認必須・禁止を org が設定できる。確かめていない）。使えなければその owner だけ R2 | S3 の前に確かめる。使えないときに R2 にするか、org 方針を変えてもらうかは kishibashi3 |
+| 12 | **S3 の読み取りは R1 に決めた**（§3.6・§6.1）。決めていないのは、`org-b` の org 方針で読み取り専用の fine-grained PAT が使えるか（承認必須・禁止を org が設定できる。確かめていない）。使えなければその owner だけ R2 | S3 の前に確かめる。使えないときに R2 にするか、org 方針を変えてもらうかは kishibashi3 |
 
 番号は旧 §10 のもの（4・6・7・10 は 10.1 に移した）。
 
@@ -705,7 +706,7 @@ keys:
 ### 11.1 取り方
 
 - 材料: この host の `~/.claude/projects/*/*.jsonl`（Claude Code の session 記録）の Bash の tool_use のうち、`gh ` を含むコマンド。残っていた範囲は **2026-09-14〜2026-11-23**（約 70 日）
-- peer の範囲: workdir が `~/app/private/agent-hub*`（`ntv-*` の役を除く）と `/tmp/*`（実機確認用の workdir）の記録。`ntv-planner` / `ntv-reviewer` は集計した 2026-11-24 時点では範囲外（旧 S4）だったので別に数えた。2026-11-26 に範囲に入れたが、集計はやり直していない（`~/app/ntv/*` の workdir の peer も数えていない）
+- peer の範囲: workdir が `~/app/private/agent-hub*`（`org-b` の peer を除く）と `/tmp/*`（実機確認用の workdir）の記録。`org-b` の peer の一部は集計した 2026-11-24 時点では範囲外（旧 S4）だったので別に数えた。2026-11-26 に範囲に入れたが、集計はやり直していない（`org-b` 用の別の workdir の peer も数えていない）
 - 操作の分け方: `gh <group> <sub>`、`gh api` は method とパス（番号・sha を伏せる）
 - 限界:
   - **workdir 単位で、peer 単位ではない。** 同じ workdir に人や operator の session が混ざる（例: bridges の workdir にはこの doc を書いている session も入る）
@@ -738,7 +739,7 @@ keys:
 | 実装系（bridges / control / agent-hub / installer / plugins-claude） | `pr create` 33、`pr comment` 38、`issue create` 19、`issue comment` 23、`pr edit` 9、`issue close` 5、`pr close` 4、`issue edit` 2 |
 | philosopher | `issue comment` 8、`pr create` 5、`issue create` 3、`issue close` 2、`pr edit` 2、`pr comment` 1 |
 | model-scout | `issue comment` 1 |
-| （集計時は範囲外）ntv-planner / ntv-reviewer | `pr comment` 39、`issue create` 6、`issue comment` 5、`issue edit` 4 ほか |
+| （集計時は範囲外）`org-b` の peer の一部 | `pr comment` 39、`issue create` 6、`issue comment` 5、`issue edit` 4 ほか |
 
 `git push` を含むコマンド（P1 の対象）: writer-ja 197、philosopher 61、reviewer 38、planner 34、bridges 27、control 23、operator 20 ほか（同じく heredoc の文字列を含む）。
 
@@ -764,7 +765,7 @@ keys:
 - `packages/gh-watch/gh_watch.py` の `check_suite` / `workflow_run` の扱い（`action == "completed"` だけを使う）
 - [Create a review](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request) の応答（200 / 403 / 422。reviewer の指摘で知り、§5.2 に反映）
 - publications#119: `gh pr view` で 2026-10-30 に merge 済みの PR（題「docs(ai): Agent Authority Control Plane 構想を公開」）と確かめた
-- 2026-11-26 の見直しで確かめたこと: issuecomment-7189759185（planner が kishibashi3 の要件を逐語で記録）。`gh auth status`（`kishibashi3`: `admin:public_key` `delete_repo` `gist` `project` `read:org` `repo` `workflow` / `k-ishibashi-ntv`: `gist` `read:org` `repo` `workflow`。token の値は表示していない）。`gh repo view --json viewerPermission` をアカウントごとに: `kishibashi3` → `kishibashi3/agent-hub-bridges` は `ADMIN`、`ntv-contech/frontend` は見えない（`gh repo list ntv-contech` も 0 件） / `k-ishibashi-ntv` → `ntv-contech/frontend` は `ADMIN`、`kishibashi3` の repo（一覧で見える 28 個）はすべて `READ`。`gh repo list ntv-contech`（20 repo、すべて private）。`get_participants`（`@ntv-*` 9 体と `@cae-coder` が online。NTV の peer かは確かめていない、§10.2 の 3）
+- 2026-11-26 の見直しで確かめたこと: issuecomment-7189759185（planner が kishibashi3 の要件を逐語で記録）。`gh auth status`（`kishibashi3`: `admin:public_key` `delete_repo` `gist` `project` `read:org` `repo` `workflow` / `account-b`: `gist` `read:org` `repo` `workflow`。token の値は表示していない）。`gh repo view --json viewerPermission` をアカウントごとに: `kishibashi3` → `kishibashi3/agent-hub-bridges` は `ADMIN`、`org-b/app` は見えない（`gh repo list org-b` も 0 件） / `account-b` → `org-b/app` は `ADMIN`、`kishibashi3` の repo（一覧で見える 28 個）はすべて `READ`。`gh repo list org-b`（すべて private）。`get_participants`（`org-b` の peer がどれかは確かめていない、§10.2 の 3）
 - 2026-11-26 の訂正（planner msg、issuecomment-7189759185 の書き直し後の版）: ①〜③は例で上限でも段 1 の目標でもない、何を止めるか・段の分け方は設計の中で決める。§11.3 / §11.4 の集計を §3.2.1 の op の分け方と役の ops の根拠に使った
-- 未確認: `ntv-contech` の org の PAT 方針（fine-grained PAT の承認必須・禁止。§10.2 の 12）、`ntv-contech` の repo のうち main が本番に出るもの・public のもの（§3.2.1 の手順 4 の (b)(c)）、`gh-watch` の実動作、peer ごとに絞った installation token の実挙動、名義を分けた approve が required review に数えられるか、GitHub の rate limit の現在値、codex の bridge の `gh` 操作（記録の場所）、**fine-grained PAT を API で作る手段・PAT の権限を API で引く手段が本当に無いか**（docs の該当ページに見当たらなかっただけ）、repo webhook で `workflow_run` を受けられるか（Availability に `repository` はあるが本文を逐語で読めていない。`check_suite` は確かめた、§4.1）、古い `commit_id` への approve の実挙動（docs の応答一覧からの判断。実機では試していない）、`gh` が `hosts.yml` の installation token / fine-grained PAT を使えるか（§3.6）、org が App の install をどう制限できるか、作者が自分の PR を approve できないことの docs 上の記述（今の運用で観測している事実として書いた）
+- 未確認: `org-b` の org の PAT 方針（fine-grained PAT の承認必須・禁止。§10.2 の 12）、`org-b` の repo のうち main が本番に出るもの・public のもの（§3.2.1 の手順 4 の (b)(c)）、`gh-watch` の実動作、peer ごとに絞った installation token の実挙動、名義を分けた approve が required review に数えられるか、GitHub の rate limit の現在値、codex の bridge の `gh` 操作（記録の場所）、**fine-grained PAT を API で作る手段・PAT の権限を API で引く手段が本当に無いか**（docs の該当ページに見当たらなかっただけ）、repo webhook で `workflow_run` を受けられるか（Availability に `repository` はあるが本文を逐語で読めていない。`check_suite` は確かめた、§4.1）、古い `commit_id` への approve の実挙動（docs の応答一覧からの判断。実機では試していない）、`gh` が `hosts.yml` の installation token / fine-grained PAT を使えるか（§3.6）、org が App の install をどう制限できるか、作者が自分の PR を approve できないことの docs 上の記述（今の運用で観測している事実として書いた）
 
