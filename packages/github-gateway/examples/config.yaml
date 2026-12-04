@@ -1,0 +1,12 @@
+# 相対 path はこのファイルのある dir から解決する。
+policy: policy.yaml                                  # 表の path
+policy_repo: kishibashi3/agent-hub-gateway-policy    # 表の repo (名前は未定)。ここへの書き込みはコードで断る
+audit_db: /path/to/state/audit.db
+request_ttl: 30m                                     # 省略時 30m
+
+keys:
+  provider: pat                                      # 構成 C0
+  pats:
+    kishibashi3: { path: /path/to/token-kishibashi3, account: kishibashi3, kind: oauth }
+    org-b:       { path: /path/to/token-account-b,   account: account-b,   kind: oauth }
+  owner_key: { kishibashi3: kishibashi3, org-b: org-b }
