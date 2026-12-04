@@ -341,6 +341,71 @@ func TestQueuedRowIsExecutedOnRedelivery(t *testing.T) {
 	}
 }
 
+func TestStartupExpiresStaleQueuedRows(t *testing.T) {
+	e := newEnv(t)
+	e.now = time.Now() // recover は起動時の時計で期限を測る
+	rows := []struct {
+		id, from, op string
+		age          time.Duration
+		state        string
+		replied      bool
+	}{
+		{"fresh", "@bridges-impl", opIssueComment, time.Minute, stateQueued, false},
+		{"stale", "@bridges-impl", opIssueComment, time.Hour, stateDone, true},
+		{"ping", "@stranger", opPing, time.Hour, stateDone, true},
+		{"too-old", "@bridges-impl", opIssueComment, 25 * time.Hour, stateDone, false},
+		// replyGiveUp を過ぎた行は、送り主ごとの 1 通を使わない
+		{"stray-too-old", "@bridges-impl", "", 25 * time.Hour, stateDone, false},
+		{"stray-1", "@bridges-impl", "", 3 * time.Hour, stateDone, true},
+		{"stray-2", "@bridges-impl", "", 2 * time.Hour, stateDone, false},
+		{"stray-other", "@b-planner", "", 2 * time.Hour, stateDone, true},
+	}
+	for _, r := range rows {
+		if err := e.g.audit.insert(row{msgID: r.id, from: r.from, op: r.op, receivedAt: stamp(e.now.Add(-r.age))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.start(); err != nil {
+		t.Fatal(err)
+	}
+	e.g.FlushReplies(context.Background(), e.hub)
+
+	var want, got []string
+	for _, r := range rows {
+		reason := ""
+		if r.state == stateDone {
+			reason = reasonExpired
+		}
+		if s, d := e.col(r.id, "state"), e.col(r.id, "deny_reason"); s != r.state || d != reason {
+			t.Errorf("%s: state = %q, deny_reason = %q", r.id, s, d)
+		}
+		if r.replied {
+			want = append(want, r.id)
+		}
+	}
+	for _, s := range e.hub.sent {
+		got = append(got, s.causedBy)
+		if !strings.HasPrefix(s.body, "❌ denied: ") || !strings.Contains(s.body, "— expired") {
+			t.Errorf("%s: reply = %q", s.causedBy, s.body)
+		}
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("replied to %v, want %v", got, want)
+	}
+
+	// 起動時の返信の後は、同じ送り主の `/` で始まらない便に間隔を空けるまで返さない
+	n := len(e.hub.sent)
+	e.send("@bridges-impl", "hi")
+	if len(e.hub.sent) != n {
+		t.Errorf("stray reply after startup: %+v", e.hub.sent[n:])
+	}
+}
+
 func TestAuditFailureDoesNotExecuteOrMarkRead(t *testing.T) {
 	e := newEnv(t)
 	if err := e.g.audit.db.Close(); err != nil {

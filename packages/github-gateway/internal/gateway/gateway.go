@@ -98,15 +98,11 @@ func (g *Gateway) Close() error { return g.audit.Close() }
 // PolicySHA は読み込んだ表の識別子。
 func (g *Gateway) PolicySHA() string { return g.policy.SHA }
 
-// recover は running のまま残った行を unknown にする。再実行はしない (設計書 §3.5)。
-// 有効期限を過ぎた queued の行は警告に出す。ゲートウェイ以外が依頼を既読にしていると、誰も拾わない。
+// recover は前の起動が閉じ残した行を閉じる。running の行は unknown にし、再実行はしない (設計書 §3.5)。
+// 有効期限を過ぎた queued の行は expired で断る。
 func (g *Gateway) recover() error {
-	stale, err := g.audit.queuedBefore(g.now().Add(-g.ttl))
-	if err != nil {
+	if err := g.expireQueued(); err != nil {
 		return err
-	}
-	for _, id := range stale {
-		slog.Warn("request is still queued past its ttl; if it was marked read elsewhere, no reply will be sent", "msg_id", id)
 	}
 	ids, err := g.audit.running()
 	if err != nil {
@@ -118,6 +114,48 @@ func (g *Gateway) recover() error {
 		}
 	}
 	return nil
+}
+
+// expireQueued は有効期限を過ぎた queued の行を断りで閉じる。ゲートウェイ以外が依頼を既読に
+// していると再配送されず、他に閉じる経路が無い。期限は受信時刻 (received_at) で測る。
+//
+// 返信は行に残す。ただし replyGiveUp より前に受けた行には残さない。op の無い行は
+// `/` で始まらない便を含むので、返信は送り主ごとに 1 通にする (strayReplyInterval)。
+func (g *Gateway) expireQueued() error {
+	now := g.now()
+	ids, err := g.audit.queuedBefore(now.Add(-g.ttl))
+	if err != nil {
+		return err
+	}
+	giveUp := stamp(now.Add(-replyGiveUp))
+	for _, id := range ids {
+		r, err := g.audit.get(id)
+		if err != nil {
+			return err
+		}
+		reply := deniedReply(r.op, r.target, reasonExpired, g.expiredHint())
+		_, strayReplied := g.strayAt[r.from]
+		switch {
+		case r.receivedAt < giveUp:
+			reply = ""
+		case r.op != "":
+		case strayReplied:
+			reply = ""
+		default:
+			g.strayAt[r.from] = now
+		}
+		slog.Warn("request was still queued past its ttl; denying", "msg_id", id, "from", r.from,
+			"op", r.op, "target", r.target, "reply", reply != "")
+		role, _ := g.policy.Role(r.from)
+		if err := g.audit.deny(id, reasonExpired, role, g.policy.SHA, reply, stamp(now)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *Gateway) expiredHint() string {
+	return fmt.Sprintf("依頼の有効期限は %s です。状況を確かめてから送り直してください", g.ttl)
 }
 
 func (g *Gateway) markInterrupted(msgID string) error {
@@ -247,7 +285,7 @@ func (g *Gateway) process(ctx context.Context, from string, msg agenthub.Message
 		return deny(reasonExpired, "依頼の送信時刻が読めないため実行しません")
 	}
 	if age := g.now().Sub(sent); age > g.ttl || age < -clockSkew {
-		return deny(reasonExpired, fmt.Sprintf("依頼の有効期限は %s です。状況を確かめてから送り直してください", g.ttl))
+		return deny(reasonExpired, g.expiredHint())
 	}
 	body := sanitizeBody(cmd.body)
 	posted := withFooter(body.text, from)
