@@ -68,7 +68,7 @@ type row struct {
 // OpenAudit は監査 DB を開く。同じ DB を 2 つのプロセスが使うと、
 // 片方の実行中の行をもう片方が unknown にしてしまうので、lock を取る。
 func OpenAudit(path string) (*Audit, error) {
-	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := openPrivate(path + ".lock")
 	if err != nil {
 		return nil, fmt.Errorf("audit lock: %w", err)
 	}
@@ -76,7 +76,7 @@ func OpenAudit(path string) (*Audit, error) {
 		lock.Close()
 		return nil, fmt.Errorf("audit lock %s.lock: another gateway is using this database: %w", path, err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := openPrivate(path)
 	if err != nil {
 		lock.Close()
 		return nil, fmt.Errorf("audit: %w", err)
@@ -94,6 +94,28 @@ func OpenAudit(path string) (*Audit, error) {
 		return nil, fmt.Errorf("audit schema: %w", err)
 	}
 	return &Audit{db: db, lock: lock}, nil
+}
+
+// openPrivate は監査のファイルを開く (無ければ mode 600 で作る)。symlink は辿らない。
+// 既にあるファイルは、通常ファイルで、持ち主の他に権限が無いことを確かめる。
+func openPrivate(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	switch {
+	case err != nil:
+	case !info.Mode().IsRegular():
+		err = fmt.Errorf("%s is not a regular file", path)
+	case info.Mode().Perm()&0o077 != 0:
+		err = fmt.Errorf("%s: group and others must have no access, got mode %o", path, info.Mode().Perm())
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // Close は DB と lock を閉じる。
@@ -131,6 +153,12 @@ func (a *Audit) start(msgID, role, policySHA, keyID, scope, now string) error {
 
 // finish は running の行を結果で閉じる。
 func (a *Audit) finish(msgID string, res result, reply, now string) error {
+	// 終わりでない状態 (queued など) を書くと、同じ依頼をもう一度実行できてしまう
+	switch res.state {
+	case stateDone, stateFailed, stateUnknown:
+	default:
+		return fmt.Errorf("audit: %s: %q is not a final state", msgID, res.state)
+	}
 	return a.transition(msgID, stateRunning,
 		`state=?, http_status=?, github_request_id=?, result_url=?, error_detail=?, reply=?, finished_at=?`,
 		res.state, res.httpStatus, res.requestID, res.url, res.detail, reply, now)
@@ -144,6 +172,11 @@ func (a *Audit) allowWithoutWrite(msgID, role, policySHA, reply, now string) err
 
 func (a *Audit) transition(msgID, from, set string, args ...any) error {
 	res, err := a.db.Exec(`UPDATE audit SET `+set+` WHERE msg_id=? AND state=?`, append(args, msgID, from)...)
+	return oneRow(res, err, "audit: %s is not in state %s", msgID, from)
+}
+
+// oneRow は UPDATE が 1 行を書き換えたことを確かめる。違えば format の error を返す。
+func oneRow(res sql.Result, err error, format string, args ...any) error {
 	if err != nil {
 		return err
 	}
@@ -152,7 +185,7 @@ func (a *Audit) transition(msgID, from, set string, args ...any) error {
 		return err
 	}
 	if n != 1 {
-		return fmt.Errorf("audit: %s is not in state %s", msgID, from)
+		return fmt.Errorf(format, args...)
 	}
 	return nil
 }
@@ -185,9 +218,10 @@ func (a *Audit) ids(query string, args ...any) ([]string, error) {
 	return out, rows.Err()
 }
 
+// replied は未送の返信がある行に、送った時刻を書く。
 func (a *Audit) replied(msgID, now string) error {
-	_, err := a.db.Exec(`UPDATE audit SET replied_at=? WHERE msg_id=?`, now, msgID)
-	return err
+	res, err := a.db.Exec(`UPDATE audit SET replied_at=? WHERE msg_id=? AND reply <> '' AND replied_at = ''`, now, msgID)
+	return oneRow(res, err, "audit: %s has no unsent reply", msgID)
 }
 
 // stamp は監査の時刻表記 (RFC 3339 UTC、秒の小数は 3 桁固定で文字列順 = 時刻順)。

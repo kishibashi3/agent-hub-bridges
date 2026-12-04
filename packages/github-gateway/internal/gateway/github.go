@@ -122,6 +122,10 @@ func (g *GitHub) getJSON(ctx context.Context, key Key, path string, out any) err
 
 // CommentIssue は issue / PR にコメントを 1 件作る。再試行はしない。
 func (g *GitHub) CommentIssue(ctx context.Context, key Key, owner, repo string, number int, body string) result {
+	// 名前に "/" や "?" が混じると、表で判定したのと別の場所に送ってしまう。送る前にここでも確かめる
+	if _, _, ok := splitRepo(owner + "/" + repo); !ok {
+		return result{state: stateFailed, summary: "owner / repo の名前の形が正しくありません", detail: fmt.Sprintf("not sent: invalid repository %q / %q", owner, repo)}
+	}
 	path := fmt.Sprintf("/repos/%s/%s/issues/%d/comments", owner, repo, number)
 	resp, data, err := g.do(ctx, key, http.MethodPost, path, map[string]string{"body": body})
 	if resp == nil {

@@ -4,6 +4,9 @@ go 1.25.0
 
 require (
 	github.com/kishibashi3/agent-hub-sdk/go v0.0.0-20261130114056-7774615023c1
+	github.com/yuin/goldmark v1.8.7
+	golang.org/x/net v0.58.0
+	golang.org/x/text v0.41.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.59.0
 )
