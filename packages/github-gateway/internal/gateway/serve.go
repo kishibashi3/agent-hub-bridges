@@ -36,7 +36,7 @@ func (g *Gateway) session(ctx context.Context, opt HubOptions) error {
 	if err := client.Initialize(ctx); err != nil {
 		return fmt.Errorf("initialize: %w", err)
 	}
-	if _, err := client.Register(ctx, opt.DisplayName, "global"); err != nil {
+	if _, err := client.Register(ctx, opt.DisplayName, ""); err != nil {
 		return fmt.Errorf("register: %w", err)
 	}
 	if err := client.StartSSE(ctx); err != nil {

@@ -32,7 +32,8 @@ AGENT_HUB_URL=... GITHUB_PAT=... ./github-gateway --config /path/to/config.yaml
 
 - `GITHUB_PAT` は hub への接続用。GitHub への書き込みには使わない
 - `--participant` (既定 `github`) / `--display-name` / `--tenant` (既定 `AGENT_HUB_TENANT`) / `--version`
-- inbox は push の通知と 30 秒ごとの polling で読む。hub の session が壊れたら 5 秒おいて張り直す
+- inbox は push の通知と 30 秒ごとの polling で読む。接続や inbox の処理が error になったら、5 秒おいて session を張り直す
+- hub の再起動後は、error にならずに push だけが止まることがある。その場合は github-gateway を再起動するまで 30 秒ごとの polling で動く ([agent-hub-sdk#98](https://github.com/kishibashi3/agent-hub-sdk/issues/98))
 
 ## 設定
 
