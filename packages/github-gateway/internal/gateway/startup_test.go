@@ -66,6 +66,20 @@ func TestStartupValidation(t *testing.T) {
 		{"key file mode", token(tokenK, 0o640), "mode must be 600"},
 		{"empty key file", token("\n", 0o600), "exactly one token"},
 		{"two tokens in a file", token(tokenK+"\n"+tokenB+"\n", 0o600), "exactly one token"},
+		{"duplicate owner, other case", edit("policy.yaml", "  org-b: {}", "  org-b: {}\n  ORG-B: {}"), "listed twice"},
+		{"duplicate repo, other case", edit("policy.yaml", "\nrepos:", "\nrepos:\n  Org-B/App: { ops: [] }"), "listed twice"},
+		{"invalid handle", edit("policy.yaml", `"@planner":`, `"planner":`), "invalid handle"},
+		{"invalid repo name", edit("policy.yaml", "org-b/app:", "org-b/app.git:"), "invalid repo"},
+		{"repo of unknown owner", edit("policy.yaml", "org-b/app:", "other/app:"), "unknown owner"},
+		{"member without owners", edit("policy.yaml", "role: review, owners: [kishibashi3]", "role: review, owners: []"), "owners is empty"},
+		{"role without ops", edit("policy.yaml", "review: { ops: [pr.review, pr.comment, issue.comment] }", "review: { ops: [] }"), "ops is empty"},
+		{"empty branch prefix", edit("policy.yaml", `["feat/", `, `["", `), "branch_prefixes"},
+		{"unparsable request_ttl", edit("config.yaml", "audit_db: audit.db", "audit_db: audit.db\nrequest_ttl: soon"), "positive duration"},
+		{"zero request_ttl", edit("config.yaml", "audit_db: audit.db", "audit_db: audit.db\nrequest_ttl: 0s"), "positive duration"},
+		{"key kind", edit("config.yaml", "kind: oauth", "kind: fine-grained"), "kind must be oauth"},
+		{"duplicate owner_key, other case", edit("config.yaml", "owner_key: {", "owner_key: { ORG-B: org-b,"), "listed twice"},
+		{"invalid policy_repo", edit("config.yaml", "policy_repo: kishibashi3/agent-hub-gateway-policy", "policy_repo: agent-hub-gateway-policy"), "policy_repo must be owner/name"},
+		{"key path is a directory", edit("config.yaml", "path: token-k", "path: ."), "not a regular file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeFiles(t)
@@ -118,6 +132,17 @@ func TestJudge(t *testing.T) {
 		{"@b-planner", opPRMerge, "org-b", "app", reasonOpNotInRepo},
 		{"@b-planner", opPRMerge, "org-b", "other", ""},
 		{"@bridges-impl", opIssueComment, "kishibashi3", "agent-hub-gateway-policy", reasonOpNotInRepo},
+		// 大文字小文字が違っても、表の repo の断りと repos の絞り込みは外れない
+		{"@bridges-impl", opIssueComment, "Kishibashi3", "Agent-Hub-Gateway-Policy", reasonOpNotInRepo},
+		{"@b-planner", opPRMerge, "Org-B", "App", reasonOpNotInRepo},
+		{"@b-planner", opIssueComment, "ORG-B", "APP", ""},
+		// 名前の形に合わないものは bad-args
+		{"@bridges-impl", opIssueComment, "kishibashi3", "agent-hub-gateway-policy.git", reasonBadArgs},
+		{"@b-planner", opPRMerge, "org-b", "app.GIT", reasonBadArgs},
+		{"@bridges-impl", opIssueComment, "kishibashi3", "..", reasonBadArgs},
+		{"@bridges-impl", opIssueComment, "kishibashi3", "agent-hub/x", reasonBadArgs},
+		{"@bridges-impl", opIssueComment, "", "agent-hub", reasonBadArgs},
+		{"@stranger", opIssueComment, "kishibashi3", "..", reasonNoRole},
 	} {
 		if got := p.Judge(tc.from, tc.op, tc.owner, tc.repo, cfg.PolicyRepo); got != tc.want {
 			t.Errorf("Judge(%s, %s, %s/%s) = %q, want %q", tc.from, tc.op, tc.owner, tc.repo, got, tc.want)
