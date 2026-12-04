@@ -3,6 +3,7 @@ module github.com/kishibashi3/agent-hub-bridges/packages/github-gateway
 go 1.25.0
 
 require (
+	github.com/kishibashi3/agent-hub-sdk/go v0.0.0-20261130114056-7774615023c1
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.59.0
 )
