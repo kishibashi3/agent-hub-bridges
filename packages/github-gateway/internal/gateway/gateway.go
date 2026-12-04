@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,7 +25,7 @@ const (
 	writeTimeout = 45 * time.Second
 )
 
-var hiddenFooterHint = fmt.Sprintf("このまま投稿すると末尾の footer が正しく表示されません。本文の閉じていない HTML (<!--、<details> など) やコードブロックを閉じるか、%d 字以内にして送り直してください", maxPostRunes)
+var hiddenFooterHint = fmt.Sprintf("このまま投稿すると末尾の footer が正しく表示されません。本文の閉じていない HTML (<!--、<details> など) やコードブロックを閉じる、脚注を使わない、%d 字以内にする、のいずれかで直して送り直してください", maxPostRunes)
 
 // Hub はゲートウェイが hub に要る操作。
 type Hub interface {
@@ -98,7 +99,15 @@ func (g *Gateway) Close() error { return g.audit.Close() }
 func (g *Gateway) PolicySHA() string { return g.policy.SHA }
 
 // recover は running のまま残った行を unknown にする。再実行はしない (設計書 §3.5)。
+// 有効期限を過ぎた queued の行は警告に出す。ゲートウェイ以外が依頼を既読にしていると、誰も拾わない。
 func (g *Gateway) recover() error {
+	stale, err := g.audit.queuedBefore(g.now().Add(-g.ttl))
+	if err != nil {
+		return err
+	}
+	for _, id := range stale {
+		slog.Warn("request is still queued past its ttl; if it was marked read elsewhere, no reply will be sent", "msg_id", id)
+	}
 	ids, err := g.audit.running()
 	if err != nil {
 		return err
@@ -273,12 +282,12 @@ func unknownReply(op, target string) string {
 	return "⚠ unknown: " + orDash(op) + " " + orDash(target) + " — 結果不明、GitHub で確かめてから再依頼してください"
 }
 
-func resultReply(cmd command, res result, removed int) string {
+func resultReply(cmd command, res result, removed []int) string {
 	switch {
 	case res.state == stateDone:
 		s := "✅ ok: " + cmd.op + " " + cmd.target() + " " + orDash(res.url)
-		if removed > 0 {
-			s += fmt.Sprintf("\nfooter に似た行を %d 行除いて投稿しました", removed)
+		if len(removed) > 0 {
+			s += fmt.Sprintf("\nfooter に似た行を %d 行除いて投稿しました (本文の %s 行目)", len(removed), lineList(removed))
 		}
 		return s
 	case res.state == stateUnknown:
@@ -288,6 +297,19 @@ func resultReply(cmd command, res result, removed int) string {
 	default:
 		return "❌ failed: " + cmd.op + " " + cmd.target() + " — " + res.summary
 	}
+}
+
+// lineList は行番号を並べる。多いときは先頭だけにする。
+func lineList(lines []int) string {
+	const max = 20
+	var s []string
+	for _, n := range lines[:min(len(lines), max)] {
+		s = append(s, strconv.Itoa(n))
+	}
+	if len(lines) > max {
+		s = append(s, "ほか")
+	}
+	return strings.Join(s, "、")
 }
 
 func orDash(s string) string {

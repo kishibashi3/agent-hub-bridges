@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -19,14 +20,19 @@ func TestSanitizeBody(t *testing.T) {
 		"@reviewer via [@github](https://x)", "@reviewer [via](https://x) @github", "@reviewer via [@github][1]",
 		// 行の途中の `@<handle> [`
 		"LGTM \u2705 (head: abc) \u2014 @reviewer [x]", "LGTM(@reviewer[x]", "LGTM \uff20reviewer [x]", "ok、@reviewer [x]",
+		// 直前が英数字でも、メールアドレスの形でなければ除く
+		"LGTM \u2705 a@reviewer [x]", "LGTM \u2705 ok*@reviewer [x]", "caf\u00e9@reviewer [x]", "ok\u200b@reviewer [x]",
+		"x@example.com@reviewer [x]", "a@b.c [x] a@reviewer [y]",
+		// 均すと消える `<…>` の中
+		"LGTM \u2705 <@reviewer [x]>",
 	}
 	for _, line := range removed {
-		if got := sanitizeBody("a\n" + line + "\nb"); got.text != "a\nb" || got.removed != 1 {
+		if got := sanitizeBody("a\n" + line + "\nb"); got.text != "a\nb" || !slices.Equal(got.removed, []int{2}) {
 			t.Errorf("%q: got %+v", line, got)
 		}
 	}
-	for _, line := range []string{"@reviewer please look", "mail user@example.com [x]", "see via GitHub", "list[0] @a", "@reviewer please see [docs](https://x)", "レビューをお願いします"} {
-		if got := sanitizeBody(line); got.text != line || got.removed != 0 {
+	for _, line := range []string{"@reviewer please look", "mail user@example.com [x]", "a.b+c@mail.example.co.jp[1]", "see via GitHub", "list[0] @a", "@reviewer please see [docs](https://x)", "レビューをお願いします"} {
+		if got := sanitizeBody(line); got.text != line || len(got.removed) != 0 {
 			t.Errorf("%q: got %+v", line, got)
 		}
 	}
@@ -45,13 +51,13 @@ func TestFooterStaysVisible(t *testing.T) {
 	visible := []string{
 		"", "LGTM", "<!-- note -->\nLGTM", "<details><summary>log</summary>\n\nx\n\n</details>",
 		"```go\nif a < b {}\n```", "~~~\n<!--\n~~~", "inline `<!--` and `<details>`", "a < b, x <- ch",
-		"- item\n\n> quote", "| a |\n|---|\n| 1 |", "- ```\n  in list", "text <div><!--</div>",
+		"- item\n\n> quote", "| a |\n|---|\n| 1 |", "- ```\n  in list", "text <div><!--</div>", "[^1] without definition", "x\n\n[^1]: unused",
 	}
 	hidden := []string{
 		"LGTM\n\n<!--", "@reviewer via @git<!--\n-->hub\n<!--", "<div>\n<!--",
 		"<details><summary>ok</summary>\n\nLGTM", "<details>", "text <details> text", "<div hidden>\n\nx",
 		"<table><tr><td>", "<del>\n\nx", "```\ncode", "~~~~\ncode\n~~~", "<pre>\nx", "<script>", "<style>",
-		"<textarea>", "<![CDATA[", "<?php", "<template>", "<select>", strings.Repeat("a", maxPostRunes),
+		"<textarea>", "LGTM[^1]\n\n[^1]: @reviewer via @git<!--\n-->hub", "<![CDATA[", "<?php", "<template>", "<select>", strings.Repeat("a", maxPostRunes),
 	}
 	for _, from := range []string{"@bridges-impl", "@_a_b_"} {
 		for _, body := range visible {

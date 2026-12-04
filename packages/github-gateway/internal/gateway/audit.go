@@ -151,7 +151,8 @@ func (a *Audit) start(msgID, role, policySHA, keyID, scope, now string) error {
 		decisionAllowed, role, policySHA, keyID, scope, now, stateRunning)
 }
 
-// finish は running の行を結果で閉じる。
+// finish は running の行を結果で閉じる。GitHub が鍵を拒んだときのように、断りの語がある結果は
+// deny_reason にも残す。decision はゲートウェイの判定なので allowed のまま。
 func (a *Audit) finish(msgID string, res result, reply, now string) error {
 	// 終わりでない状態 (queued など) を書くと、同じ依頼をもう一度実行できてしまう
 	switch res.state {
@@ -160,8 +161,8 @@ func (a *Audit) finish(msgID string, res result, reply, now string) error {
 		return fmt.Errorf("audit: %s: %q is not a final state", msgID, res.state)
 	}
 	return a.transition(msgID, stateRunning,
-		`state=?, http_status=?, github_request_id=?, result_url=?, error_detail=?, reply=?, finished_at=?`,
-		res.state, res.httpStatus, res.requestID, res.url, res.detail, reply, now)
+		`state=?, deny_reason=?, http_status=?, github_request_id=?, result_url=?, error_detail=?, reply=?, finished_at=?`,
+		res.state, res.reason, res.httpStatus, res.requestID, res.url, res.detail, reply, now)
 }
 
 // allowWithoutWrite は GitHub に何も書かないコマンド (/ping) の行を閉じる。
@@ -193,6 +194,11 @@ func oneRow(res sql.Result, err error, format string, args ...any) error {
 // running は running のまま残っている行の msg_id。
 func (a *Audit) running() ([]string, error) {
 	return a.ids(`SELECT msg_id FROM audit WHERE state = ? ORDER BY received_at`, stateRunning)
+}
+
+// queuedBefore は t より前に受け取って queued のまま残っている行の msg_id。
+func (a *Audit) queuedBefore(t time.Time) ([]string, error) {
+	return a.ids(`SELECT msg_id FROM audit WHERE state = ? AND received_at < ? ORDER BY received_at`, stateQueued, stamp(t))
 }
 
 // pendingReplies は返信をまだ送れていない行の msg_id。

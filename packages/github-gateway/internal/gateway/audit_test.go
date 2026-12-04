@@ -197,3 +197,20 @@ func TestOpenAuditWithoutDirectory(t *testing.T) {
 		t.Fatal("opened")
 	}
 }
+
+func TestQueuedBefore(t *testing.T) {
+	a, _ := openTestAudit(t)
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	for id, at := range map[string]time.Time{"old": now.Add(-time.Hour), "new": now, "closed": now.Add(-time.Hour)} {
+		if err := a.insert(row{msgID: id, from: "@bridges-impl", receivedAt: stamp(at)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.deny("closed", reasonNoRole, "", "sha", "r", stamp(now)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.queuedBefore(now.Add(-30 * time.Minute))
+	if err != nil || !slices.Equal(got, []string{"old"}) {
+		t.Errorf("got %v, %v", got, err)
+	}
+}

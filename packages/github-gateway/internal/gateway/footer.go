@@ -25,12 +25,15 @@ const (
 var (
 	htmlTagRe    = regexp.MustCompile(`<[^<>]*>`)
 	footerHeadRe = regexp.MustCompile(`^@[^\s\[\]]+ ?\[`)
-	// 行の途中の `@<handle> [`。直前が英数字のもの (メールアドレスなど) は除かない
-	footerMidRe = regexp.MustCompile(`[^a-z0-9]@[a-z0-9_.-]+ ?\[`)
+	// 行の途中の `@<handle> [`
+	mentionRe = regexp.MustCompile(`@([a-z0-9_.-]+) ?\[`)
+	// メールアドレスの `@` の後ろの形 (`.` で区切った 2 つ以上の部分)
+	domainRe = regexp.MustCompile(`^[a-z0-9_-]+(\.[a-z0-9_-]+)+$`)
 	// markdown のリンク。画面にはリンクの文字だけが出る
 	mdLinkRe = regexp.MustCompile(`\[([^\[\]]*)\](?:\([^()]*\)|\[[^\[\]]*\])?`)
 
-	markdown = goldmark.New(goldmark.WithExtensions(extension.GFM), goldmark.WithRendererOptions(gmhtml.WithUnsafe()))
+	// 脚注は GFM の拡張に入っていない。GitHub は脚注を最後の段落の後ろに置くので、足しておく
+	markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote), goldmark.WithRendererOptions(gmhtml.WithUnsafe()))
 )
 
 // confusables は footer の判定に使う字と見分けにくい字 (小文字化の後)。全部は挙げきれない。
@@ -51,7 +54,7 @@ func isBlankLike(r rune) bool { return r == '\u115f' || r == '\u1160' || r == '\
 
 type sanitized struct {
 	text    string
-	removed int
+	removed []int // 除いた行の番号 (本文の 1 行目が 1)
 }
 
 // sanitizeBody は本文から footer に似た行 (`@<handle> [` で始まる行、`via @github` を含む行) を除く
@@ -61,9 +64,9 @@ func sanitizeBody(body string) sanitized {
 	body = strings.NewReplacer("\r", "\n", " ", "\n", " ", "\n").Replace(body)
 	var out sanitized
 	var kept []string
-	for _, line := range strings.Split(body, "\n") {
+	for i, line := range strings.Split(body, "\n") {
 		if looksLikeFooter(line) {
-			out.removed++
+			out.removed = append(out.removed, i+1)
 			continue
 		}
 		kept = append(kept, line)
@@ -78,7 +81,11 @@ func sanitizeBody(body string) sanitized {
 // looksLikeFooter は GitHub 上で footer と同じに見える書き方 (装飾・大文字・不可視文字・結合文字・
 // 全角や似た字・文字参照・HTML タグ・リンク) を均してから判定する。
 // 空白のように見える字は、空白として読む場合と、無いものとして読む場合の両方を見る。
+// 均すと消える所 (`<…>` の中など) も画面に出ることがあるので、`@<handle> [` は生の行でも見る。
 func looksLikeFooter(line string) bool {
+	if hasMention(strings.ToLower(line)) {
+		return true
+	}
 	s := norm.NFKD.String(html.UnescapeString(htmlTagRe.ReplaceAllString(line, "")))
 	return matchesFooter(s, ' ') || matchesFooter(s, -1)
 }
@@ -106,8 +113,22 @@ func matchesFooter(line string, blank rune) bool {
 		return true
 	}
 	// 行頭の引用・箇条書き・見出し・強調の記号は読み飛ばす
-	return footerHeadRe.MatchString(strings.TrimLeft(s, " >-+_#|")) || footerMidRe.MatchString(s)
+	return footerHeadRe.MatchString(strings.TrimLeft(s, " >-+_#|")) || hasMention(s)
 }
+
+// hasMention は小文字にした行に `@<handle> [` があるかを見る。メールアドレス (`@` の直前が英数字で、
+// 後ろが domain の形) は数えない。直前の英数字だけで除外すると `a@reviewer [` が残る。
+func hasMention(s string) bool {
+	for _, m := range mentionRe.FindAllStringSubmatchIndex(s, -1) {
+		email := m[0] > 0 && isASCIIAlnum(s[m[0]-1]) && domainRe.MatchString(s[m[2]:m[3]])
+		if !email {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCIIAlnum(b byte) bool { return 'a' <= b && b <= 'z' || '0' <= b && b <= '9' }
 
 // withFooter はゲートウェイの footer を末尾に付ける。
 func withFooter(text, from string) string {
