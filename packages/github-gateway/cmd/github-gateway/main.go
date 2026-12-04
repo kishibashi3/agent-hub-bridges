@@ -55,6 +55,8 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	// 1 回目の signal で受け取りをやめる。2 回目は既定の動作でプロセスが終わる
+	context.AfterFunc(ctx, stop)
 
 	cfg, err := gateway.LoadConfig(*configPath)
 	if err != nil {
