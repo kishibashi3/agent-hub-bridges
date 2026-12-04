@@ -2,11 +2,14 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,7 +216,7 @@ func TestCommentSelectsKeyByOwnerAndReplacesFooter(t *testing.T) {
 		if len(e.gh.posts) != 1 || e.gh.posts[0] != want {
 			t.Fatalf("posts = %+v, want %+v", e.gh.posts, want)
 		}
-		if got := e.hub.last(t).body; !strings.HasPrefix(got, "✅ ok: issue.comment "+repo+"#7 https://github.example/c/1") || !strings.Contains(got, "2 行") {
+		if got := e.hub.last(t).body; !strings.HasPrefix(got, "✅ ok: issue.comment "+repo+"#7 https://github.example/c/1") || !strings.Contains(got, "2 行除いて投稿しました (本文の 3、4 行目)") {
 			t.Errorf("reply = %q", got)
 		}
 		for col, want := range map[string]string{
@@ -248,11 +251,13 @@ func TestGitHubFailureReplies(t *testing.T) {
 		name    string
 		respond func(http.ResponseWriter, *http.Request)
 		state   string
+		reason  string
 		reply   string
 	}{
-		{"401", status(401, `{"message":"Bad credentials"}`), "failed", "❌ denied: issue.comment kishibashi3/agent-hub#1 — key-unavailable"},
-		{"404", status(404, `{"message":"Not Found"}`), "failed", "❌ failed: issue.comment kishibashi3/agent-hub#1 — GitHub が HTTP 404"},
-		{"502", status(502, "bad gateway"), "unknown", "⚠ unknown: issue.comment kishibashi3/agent-hub#1 — 結果不明"},
+		{"401", status(401, `{"message":"Bad credentials"}`), "failed", "key-unavailable", "❌ denied: issue.comment kishibashi3/agent-hub#1 — key-unavailable"},
+		{"403", status(403, `{"message":"Resource not accessible"}`), "failed", "key-unavailable", "❌ denied: issue.comment kishibashi3/agent-hub#1 — key-unavailable"},
+		{"404", status(404, `{"message":"Not Found"}`), "failed", "", "❌ failed: issue.comment kishibashi3/agent-hub#1 — GitHub が HTTP 404"},
+		{"502", status(502, "bad gateway"), "unknown", "", "⚠ unknown: issue.comment kishibashi3/agent-hub#1 — 結果不明"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -261,8 +266,10 @@ func TestGitHubFailureReplies(t *testing.T) {
 			if got := e.hub.last(t).body; !strings.HasPrefix(got, tc.reply) || strings.Contains(got, "Bad credentials") {
 				t.Errorf("reply = %q, want %q", got, tc.reply)
 			}
-			if got := e.col(m.ID, "state"); got != tc.state {
-				t.Errorf("state = %q, want %q", got, tc.state)
+			for col, want := range map[string]string{"decision": "allowed", "state": tc.state, "deny_reason": tc.reason} {
+				if got := e.col(m.ID, col); got != want {
+					t.Errorf("%s = %q, want %q", col, got, want)
+				}
 			}
 		})
 	}
@@ -313,14 +320,24 @@ func TestInterruptedRowBecomesUnknownAndIsNotRerun(t *testing.T) {
 func TestQueuedRowIsExecutedOnRedelivery(t *testing.T) {
 	e := newEnv(t)
 	m := e.msg("@bridges-impl", "/issue comment kishibashi3/agent-hub#1\nx")
-	if err := e.g.audit.insert(row{msgID: m.ID, from: m.Sender, receivedAt: stamp(e.now)}); err != nil {
+	// process が判定の前に書く行と同じ列
+	cmd := parseCommand(m.Body)
+	digest := sha256.Sum256([]byte(cmd.body))
+	if err := e.g.audit.insert(row{
+		msgID: m.ID, causedBy: m.CausedBy, receivedAt: stamp(e.now), from: m.Sender,
+		op: cmd.op, owner: cmd.owner, repo: cmd.repo, target: cmd.target(),
+		argsHash: fmt.Sprintf("sha256:%s len=%d", hex.EncodeToString(digest[:]), len(cmd.body)),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.g.Handle(context.Background(), e.hub, m); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.gh.posts) != 1 {
-		t.Errorf("posts = %d", len(e.gh.posts))
+	if len(e.gh.posts) != 1 || e.col(m.ID, "state") != stateDone || e.col(m.ID, "replied_at") == "" {
+		t.Errorf("posts = %d, state = %s, replied_at = %q", len(e.gh.posts), e.col(m.ID, "state"), e.col(m.ID, "replied_at"))
+	}
+	if len(e.hub.sent) != 1 || !strings.HasPrefix(e.hub.sent[0].body, "✅ ok: ") || !slices.Equal(e.hub.read, []string{m.ID}) {
+		t.Errorf("replies = %+v, read = %v", e.hub.sent, e.hub.read)
 	}
 }
 
