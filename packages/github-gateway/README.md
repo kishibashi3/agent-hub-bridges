@@ -2,7 +2,23 @@
 
 GitHub への書き込みを受ける非エージェント peer `@github` (issue #407)。仕様は [`docs/design-github-gateway.md`](../../docs/design-github-gateway.md)。
 
-実装は分けて入れている途中で、いまあるのは設定・表・鍵の読み込みと、その起動時の検証まで。**起動できる binary はまだ無い。**
+実装は分けて入れている途中で、いまあるのは DM 1 通を受けてから返信するまで (判定、実行、監査) まで。hub への接続と `main` はまだ無く、**起動できる binary は無い。** 実行できる op は `/ping` と `issue.comment` だけ。
+
+## コマンド
+
+```
+/ping
+
+/issue comment <owner>/<repo>#<n>
+<本文>
+```
+
+- 1 行目は上の形だけを受ける (区切りは半角空白 1 つ)
+- `/ping` は誰でも使える。他は表の `members` に無い送り主を `no-role` で断る
+- 設計書 §3.1 の他の op は、表の判定まで行い、通るものは `bad-args` (未実装) で断る
+- 投稿する本文からは footer に似た行を除き、末尾に `@<from> via @github` を付ける
+- `/` で始まらない DM も断るが、返信は送り主ごとに 10 分に 1 回 (返信の往復を止めるため。監査には全部残る)
+- team 宛・broadcast は読み捨てる
 
 ## 設定
 
@@ -15,3 +31,20 @@ GitHub への書き込みを受ける非エージェント peer `@github` (issue
 - `keys`: 構成 C0 (`provider: pat`、`kind: oauth`) だけ。token ファイルは mode 600
 
 設定・表・鍵の読み込みは、次のどれかに当たると error になる: 未知の欄、2 つ目の YAML document、表の未知の op・役・owner、`push` の `branch_prefixes` の欠落、`@scheduler` の役、owner と鍵の対応の過不足、token ファイルの mode と中身。
+
+起動時の検証は、上に加えて token の持ち主が `account` と一致することと、対象 owner の repo が 1 つ読めることを確かめる。
+
+## 監査
+
+テーブル `audit`、1 依頼 (`msg_id`) 1 行。列は設計書 §3.5 に `error_detail` (GitHub の応答の原文)・`reply`・`replied_at` を足したもの。
+
+- `state`: `queued` → `running` → `done` / `failed` / `unknown`。断った依頼は `decision=denied`・`state=done`
+- 監査に書けないときは実行せず、既読にもしない。`queued` のまま残った行の依頼は未読のままなので、再配送されたときに改めて判定する
+- `running` のまま落ちた行は再実行せず `unknown` にして送り主に知らせる
+- GitHub への書き込みは再試行しない。timeout・切断・5xx は `unknown`
+
+## 設計との差 (I1 の時点)
+
+- 直列化は対象ごとのキューではなく、全体で 1 本 (届いた順に 1 件ずつ)
+- 表は GitHub から取らず、手元のファイルを読む
+- 鍵の供給元は C0 だけ
