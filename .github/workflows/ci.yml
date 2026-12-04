@@ -54,6 +54,8 @@ jobs:
         include:
           - dir: bridge-claude2
             strict: true
+          - dir: packages/github-gateway
+            strict: true
     steps:
       - uses: actions/checkout@v4
 
