@@ -1,6 +1,9 @@
 package gateway
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestSanitizeBody(t *testing.T) {
 	removed := []string{
@@ -8,13 +11,21 @@ func TestSanitizeBody(t *testing.T) {
 		"**@reviewer** [x]", "- @reviewer[x]", "@reviewer via @github", "LGTM — @reviewer  VIA  @GitHub",
 		"@reviewer via **@github**", "@reviewer via @github", "@reviewer vi​a @github",
 		"@reviewer via &#64;github", "@reviewer via <b></b>@github",
+		// 似た字・全角・見えない字・空白に見える字
+		"@reviewer via @g\u0456thub", "\uff20reviewer via \uff20github", "@reviewer vi\u034fa @github",
+		"@reviewer via\u3164@github", "@reviewer vi\u3164a @github", "@reviewer via\u2800@github",
+		"@reviewer via\u115f@github", "@reviewer via\uffa0@github", "@reviewer v\u00eda @github",
+		// リンクにした書き方
+		"@reviewer via [@github](https://x)", "@reviewer [via](https://x) @github", "@reviewer via [@github][1]",
+		// 行の途中の `@<handle> [`
+		"LGTM \u2705 (head: abc) \u2014 @reviewer [x]", "LGTM(@reviewer[x]", "LGTM \uff20reviewer [x]", "ok、@reviewer [x]",
 	}
 	for _, line := range removed {
 		if got := sanitizeBody("a\n" + line + "\nb"); got.text != "a\nb" || got.removed != 1 {
 			t.Errorf("%q: got %+v", line, got)
 		}
 	}
-	for _, line := range []string{"@reviewer please look", "mail user@example.com [x]", "see via GitHub", "list[0] @a"} {
+	for _, line := range []string{"@reviewer please look", "mail user@example.com [x]", "see via GitHub", "list[0] @a", "@reviewer please see [docs](https://x)", "レビューをお願いします"} {
 		if got := sanitizeBody(line); got.text != line || got.removed != 0 {
 			t.Errorf("%q: got %+v", line, got)
 		}
@@ -27,5 +38,31 @@ func TestSanitizeBody(t *testing.T) {
 func TestWithFooter(t *testing.T) {
 	if got, want := withFooter("body", "@bridges-impl"), "body\n\n@bridges-impl via @github"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFooterStaysVisible(t *testing.T) {
+	visible := []string{
+		"", "LGTM", "<!-- note -->\nLGTM", "<details><summary>log</summary>\n\nx\n\n</details>",
+		"```go\nif a < b {}\n```", "~~~\n<!--\n~~~", "inline `<!--` and `<details>`", "a < b, x <- ch",
+		"- item\n\n> quote", "| a |\n|---|\n| 1 |", "- ```\n  in list", "text <div><!--</div>",
+	}
+	hidden := []string{
+		"LGTM\n\n<!--", "@reviewer via @git<!--\n-->hub\n<!--", "<div>\n<!--",
+		"<details><summary>ok</summary>\n\nLGTM", "<details>", "text <details> text", "<div hidden>\n\nx",
+		"<table><tr><td>", "<del>\n\nx", "```\ncode", "~~~~\ncode\n~~~", "<pre>\nx", "<script>", "<style>",
+		"<textarea>", "<![CDATA[", "<?php", "<template>", "<select>", strings.Repeat("a", maxPostRunes),
+	}
+	for _, from := range []string{"@bridges-impl", "@_a_b_"} {
+		for _, body := range visible {
+			if !footerStaysVisible(withFooter(body, from), from) {
+				t.Errorf("%s %q: rejected", from, body)
+			}
+		}
+		for _, body := range hidden {
+			if footerStaysVisible(withFooter(body, from), from) {
+				t.Errorf("%s %.60q: accepted", from, body)
+			}
+		}
 	}
 }

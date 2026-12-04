@@ -24,6 +24,8 @@ const (
 	writeTimeout = 45 * time.Second
 )
 
+var hiddenFooterHint = fmt.Sprintf("このまま投稿すると末尾の footer が正しく表示されません。本文の閉じていない HTML (<!--、<details> など) やコードブロックを閉じるか、%d 字以内にして送り直してください", maxPostRunes)
+
 // Hub はゲートウェイが hub に要る操作。
 type Hub interface {
 	SendMessage(ctx context.Context, to, body, causedBy string) error
@@ -238,6 +240,11 @@ func (g *Gateway) process(ctx context.Context, from string, msg agenthub.Message
 	if age := g.now().Sub(sent); age > g.ttl || age < -clockSkew {
 		return deny(reasonExpired, fmt.Sprintf("依頼の有効期限は %s です。状況を確かめてから送り直してください", g.ttl))
 	}
+	body := sanitizeBody(cmd.body)
+	posted := withFooter(body.text, from)
+	if !footerStaysVisible(posted, from) {
+		return deny(reasonBadArgs, hiddenFooterHint)
+	}
 	key, ok := g.keys[cmd.owner]
 	if !ok {
 		return deny(reasonKeyUnavailable, "")
@@ -246,10 +253,9 @@ func (g *Gateway) process(ctx context.Context, from string, msg agenthub.Message
 	if err := g.audit.start(msg.ID, role, g.policy.SHA, key.ID, key.Scope, now()); err != nil {
 		return err
 	}
-	body := sanitizeBody(cmd.body)
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
-	res := g.github.CommentIssue(writeCtx, key, cmd.owner, cmd.repo, cmd.number, withFooter(body.text, from))
+	res := g.github.CommentIssue(writeCtx, key, cmd.owner, cmd.repo, cmd.number, posted)
 	slog.Info("executed", "msg_id", msg.ID, "from", from, "op", cmd.op, "target", cmd.target(),
 		"state", res.state, "http_status", res.httpStatus, "github_request_id", res.requestID, "url", res.url)
 	return g.audit.finish(msg.ID, res, resultReply(cmd, res, body.removed), now())

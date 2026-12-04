@@ -141,7 +141,7 @@ kishibashi3 が挙げた止めたいこと（2026-11-26）は**例**で、範囲
 
 役によらず許すコマンド（GitHub に何も書かず、表も変えない）: `/ping`、`/propose`（**段 2**。§3.8。提案 PR はゲートウェイ自身の鍵で出し、表は人が merge するまで変わらない。1 日 1 回まで）。**この 2 つ以外は、送り主が `members` に無ければ全部 `no-role` で断る。** `@scheduler` には役を付けない。付けると `/run_in … @github /pr merge …` で、誰でも `@scheduler` の役で実行させられる
 
-ゲートウェイは本文の末尾に footer を**自分で**付ける（`@<from> via @github`）。peer が書いた footer は信用しない。本文の中の footer に似た行（`@<handle> [` で始まる行や `via @github` を含む行）は、ゲートウェイが除いてから投稿する。**`LGTM ✅` の判定もゲートウェイの footer で数える**（`@reviewer via @github` の footer があるコメントだけを LGTM とする）。`impl` の役も `pr.comment` を持つので、本文に `LGTM ✅ … @reviewer [` と書けば今の判定をすり抜けられるため。planner の判定をこの形に切り替えるのは S2 で行う
+ゲートウェイは本文の末尾に footer を**自分で**付ける（`@<from> via @github`）。peer が書いた footer は信用しない。本文の中の footer に似た行（`via @github` を含む行と、`@<handle> [` を含む行。後者は行の途中にあっても除くが、`@` の直前が英数字なら残す）は、ゲートウェイが除いてから投稿する。閉じていない HTML やコードブロックがあって末尾の footer が隠れる本文は `bad-args` で断る。**`LGTM ✅` の判定もゲートウェイの footer で数える**（コメントの生の本文の最終行が `@reviewer via @github` に完全一致するものだけを LGTM とする）。`impl` の役も `pr.comment` を持つので、本文に `LGTM ✅ … @reviewer [` と書けば今の判定をすり抜けられるため。planner の判定をこの形に切り替えるのは S2 で行う
 
 ### 3.2 ポリシー表（役の種類で束ねる）
 

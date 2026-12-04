@@ -400,3 +400,17 @@ func TestNewAndCheckVerifyKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestBodyThatHidesFooterIsDenied(t *testing.T) {
+	e := newEnv(t)
+	m := e.send("@bridges-impl", "/issue comment kishibashi3/agent-hub#1\nLGTM\n\n<!--")
+	if got := e.hub.last(t).body; !strings.HasPrefix(got, "❌ denied: issue.comment kishibashi3/agent-hub#1 — bad-args\n") {
+		t.Errorf("reply = %q", got)
+	}
+	if n := e.gh.postCount(); n != 0 {
+		t.Errorf("posted %d times", n)
+	}
+	if d, s := e.col(m.ID, "decision"), e.col(m.ID, "state"); d != decisionDenied || s != stateDone {
+		t.Errorf("decision = %s, state = %s", d, s)
+	}
+}

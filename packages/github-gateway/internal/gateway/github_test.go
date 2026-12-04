@@ -125,3 +125,19 @@ func TestCommentIssue(t *testing.T) {
 		})
 	}
 }
+
+func TestCommentIssueRefusesBadNames(t *testing.T) {
+	fake, api := newFakeGitHub(t)
+	for _, tc := range []struct{ owner, repo string }{
+		{"kishibashi3", "agent-hub?x=1"}, {"kishibashi3", "agent-hub/../../orgs/x"}, {"kishibashi3", ".."},
+		{"kishibashi3", "agent-hub#1"}, {"kishibashi3", "a%2Fb"}, {"kishibashi3/agent-hub", "x"}, {"", "agent-hub"},
+	} {
+		res := api.CommentIssue(context.Background(), Key{token: tokenK}, tc.owner, tc.repo, 1, "b")
+		if res.state != stateFailed || res.httpStatus != 0 {
+			t.Errorf("%q/%q: %+v", tc.owner, tc.repo, res)
+		}
+	}
+	if n := fake.postCount(); n != 0 {
+		t.Errorf("sent %d requests", n)
+	}
+}
