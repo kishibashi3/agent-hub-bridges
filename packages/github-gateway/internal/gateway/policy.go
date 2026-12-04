@@ -254,11 +254,17 @@ func (p *Policy) Role(from string) (string, bool) {
 }
 
 // Judge は設計書 §3.2 の判定。通れば空文字列、断るときは理由の語を返す。
-// owner と repo は小文字で渡す。policyRepo ("owner/name"、小文字) への書き込みは表の中身に関係なく断る (§3.8)。
+// owner と repo はここで小文字に揃え、名前の形に合わないもの (".git" 付きを含む) は bad-args で断る。
+// 呼び出し側が揃え忘れても、repo の絞り込みと表の repo の断りが外れないようにするため。
+// policyRepo ("owner/name"、小文字) への書き込みは表の中身に関係なく断る (§3.8)。
 func (p *Policy) Judge(from, op, owner, repo, policyRepo string) string {
 	m, ok := p.members[from]
 	if !ok {
 		return reasonNoRole
+	}
+	owner, repo, ok = splitRepo(owner + "/" + repo)
+	if !ok {
+		return reasonBadArgs
 	}
 	if !p.owners[owner] || !slices.Contains(m.owners, owner) {
 		return reasonOwnerNotAllowed
