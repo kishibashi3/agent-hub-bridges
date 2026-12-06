@@ -260,7 +260,7 @@ kishibashi3 が挙げた 3 つ（§0 の①〜③）は止めたいことの**�
 
 ### 3.4 断り方
 
-- 送り主に DM で返す（`caused_by` = 依頼 msg ID）。形: `❌ denied: <op> <owner>/<repo>#<n> — <理由>（no-role / owner-not-allowed / op-not-in-role / op-not-in-repo / bad-args / expired / same-identity / key-unavailable）`
+- 送り主に DM で返す（`caused_by` = 依頼 msg ID）。形: `❌ denied: <op> <owner>/<repo>#<n> — <理由>（no-role / owner-not-allowed / op-not-in-role / op-not-in-repo / bad-args / expired / interrupted / same-identity / key-unavailable）`
 - **理由の語彙は鍵の種類で変えない。** 例えば `same-identity`（PR の作者と同じ名義では approve できない）は、名義が 1 つの構成で多く出るが、App が 2 つの構成でも同じ語で返す。`key-unavailable`（鍵が取れない: App の秘密鍵の不備、installation が無い、PAT の期限切れ）も同じ。GitHub の応答に App / PAT 固有の文言が出ても、送り主には上の語彙に直して返し、原文は監査に残す
 - 理由は送り主が直せる粒度で書く。他の peer の rule の中身は書かない
 - **拒否したときに別の鍵で試すことはしない。** 鍵の供給元は起動時に 1 つに決まり、動いている間に App から PAT へ落とすことはしない（IAT モードの「未設定なら PAT」のような逃げ道はゲートウェイには作らない）

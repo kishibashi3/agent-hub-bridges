@@ -54,8 +54,8 @@ AGENT_HUB_URL=... GITHUB_PAT=... ./github-gateway --config /path/to/config.yaml
 テーブル `audit`、1 依頼 (`msg_id`) 1 行。列は設計書 §3.5 に `error_detail` (GitHub の応答の原文)・`reply`・`replied_at` を足したもの。
 
 - `state`: `queued` → `running` → `done` / `failed` / `unknown`。断った依頼は `decision=denied`・`state=done`
-- 実行の前に監査に書けないときは実行せず、既読にもしない。`queued` のまま残った行の依頼は未読のままなので、再配送されたときに改めて判定する (有効期限を過ぎていれば `expired` で断る)
-- ゲートウェイ以外が依頼を既読にした場合 (`flush_messages`、手での `mark_as_read`、同じ handle で別の監査 DB を使うプロセス) は再配送されず、`queued` の行は残ったまま返信もしない。次の起動のときに、有効期限を過ぎた `queued` の行を `expired` で断って返信を残す。期限は受信時刻 (`received_at`) で測る。期限内の行は触らないので、再配送されなければその次の起動まで `queued` のまま
+- 実行の前に監査に書けないときは実行せず、既読にもしない。`queued` のまま残った行の依頼は未読のままなので、同じプロセスの中で再配送されたときは改めて判定する。プロセスが判定の途中で落ちた場合は、次の起動のときに残った `queued` の行を `interrupted` で断って返信を残す (再判定しない。判定そのものが落ちる依頼で再起動が期限まで繰り返されるのを防ぐ、#540)。再配送されても既読にするだけで、必要なら送り手が送り直す
+- ゲートウェイ以外が依頼を既読にした場合 (`flush_messages`、手での `mark_as_read`、同じ handle で別の監査 DB を使うプロセス) は再配送されず、`queued` の行は残ったまま返信もしない。次の起動のときに、`queued` の行を断って返信を残す。有効期限を過ぎていれば `expired`、期限内なら `interrupted`。期限は受信時刻 (`received_at`) で測る
 - 起動時に断る行のうち、24 時間より前に受けたものには返信しない。op の無い行 (`/` で始まらない便と、op を読めない `/` コマンド) への返信は、1 回の起動につき送り主ごとに 1 通 (送った相手はメモリにだけ持つので、途中で落ちると次の起動でもう 1 通返すことがある)
 - GitHub に送った後で結果を監査に書けないときは、書き込みは済んでいることがある。行は `running` で残り、下の扱いになる
 - GitHub が鍵を拒んだ (401、rate limit でない 403) 依頼は `decision=allowed`・`state=failed`・`deny_reason=key-unavailable`

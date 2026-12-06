@@ -104,6 +104,9 @@ func (g *Gateway) recover() error {
 	if err := g.expireQueued(); err != nil {
 		return err
 	}
+	if err := g.rejectInterruptedQueued(); err != nil {
+		return err
+	}
 	ids, err := g.audit.running()
 	if err != nil {
 		return err
@@ -128,13 +131,34 @@ func (g *Gateway) expireQueued() error {
 	if err != nil {
 		return err
 	}
+	return g.denyQueued(ids, reasonExpired, g.expiredHint(), "request was still queued past its ttl; denying")
+}
+
+// rejectInterruptedQueued は、前の起動が判定の途中で落ちて queued のまま残った行を断りで閉じる (#540)。
+// 監査 DB は lock で 1 プロセスに限るので、起動時点の queued の行は必ず前の起動の残り。
+// 再配送で同じ判定をやり直すと、判定そのものが落ちる依頼 (メモリを使い切る本文など) で
+// 再起動が期限まで繰り返される。断って行を閉じれば、再配送されても既読にするだけになる。
+// 誤って断った場合は、送り手がもう一度送れば足りる。
+func (g *Gateway) rejectInterruptedQueued() error {
+	ids, err := g.audit.queued()
+	if err != nil {
+		return err
+	}
+	return g.denyQueued(ids, reasonInterrupted, interruptedHint, "request was interrupted while being judged; denying")
+}
+
+const interruptedHint = "判定の途中でゲートウェイが止まったため実行しません。必要なら送り直してください"
+
+// denyQueued は queued の行を reason で断って閉じる。返信は 1 回の起動につき送り主ごとに 1 通まで。
+func (g *Gateway) denyQueued(ids []string, reason, hint, logMsg string) error {
+	now := g.now()
 	giveUp := stamp(now.Add(-replyGiveUp))
 	for _, id := range ids {
 		r, err := g.audit.get(id)
 		if err != nil {
 			return err
 		}
-		reply := deniedReply(r.op, r.target, reasonExpired, g.expiredHint())
+		reply := deniedReply(r.op, r.target, reason, hint)
 		_, strayReplied := g.strayAt[r.from]
 		switch {
 		case r.receivedAt < giveUp:
@@ -145,10 +169,10 @@ func (g *Gateway) expireQueued() error {
 		default:
 			g.strayAt[r.from] = now
 		}
-		slog.Warn("request was still queued past its ttl; denying", "msg_id", id, "from", r.from,
+		slog.Warn(logMsg, "msg_id", id, "from", r.from,
 			"op", r.op, "target", r.target, "reply", reply != "")
 		role, _ := g.policy.Role(r.from)
-		if err := g.audit.deny(id, reasonExpired, role, g.policy.SHA, reply, stamp(now)); err != nil {
+		if err := g.audit.deny(id, reason, role, g.policy.SHA, reply, stamp(now)); err != nil {
 			return err
 		}
 	}

@@ -341,6 +341,31 @@ func TestQueuedRowIsExecutedOnRedelivery(t *testing.T) {
 	}
 }
 
+// 判定の途中で落ちた依頼 (#540): 再起動後は再判定せず、interrupted で断って監査に残し、既読にする。
+func TestQueuedRowAfterCrashIsDeniedNotRejudged(t *testing.T) {
+	e := newEnv(t)
+	e.now = time.Now()
+	m := e.msg("@bridges-impl", "/issue comment kishibashi3/agent-hub#1\nx")
+	if err := e.g.audit.insert(row{msgID: m.ID, from: m.Sender, receivedAt: stamp(e.now), op: opIssueComment, target: "kishibashi3/agent-hub#1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.g.Handle(context.Background(), e.hub, m); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.gh.posts) != 0 || e.col(m.ID, "state") != stateDone || e.col(m.ID, "decision") != decisionDenied || e.col(m.ID, "deny_reason") != reasonInterrupted {
+		t.Errorf("posts = %d, state = %s, decision = %s, reason = %s", len(e.gh.posts), e.col(m.ID, "state"), e.col(m.ID, "decision"), e.col(m.ID, "deny_reason"))
+	}
+	if len(e.hub.sent) != 1 || !strings.Contains(e.hub.sent[0].body, "— interrupted") || !slices.Equal(e.hub.read, []string{m.ID}) {
+		t.Errorf("replies = %+v, read = %v", e.hub.sent, e.hub.read)
+	}
+}
+
 func TestStartupExpiresStaleQueuedRows(t *testing.T) {
 	e := newEnv(t)
 	e.now = time.Now() // recover は起動時の時計で期限を測る
@@ -350,7 +375,8 @@ func TestStartupExpiresStaleQueuedRows(t *testing.T) {
 		state        string
 		replied      bool
 	}{
-		{"fresh", "@bridges-impl", opIssueComment, time.Minute, stateQueued, false},
+		// 期限内でも、前の起動の判定の途中で落ちた行は起動時に断る (#540)
+		{"fresh", "@bridges-impl", opIssueComment, time.Minute, stateDone, true},
 		{"stale", "@bridges-impl", opIssueComment, time.Hour, stateDone, true},
 		{"ping", "@stranger", opPing, time.Hour, stateDone, true},
 		{"too-old", "@bridges-impl", opIssueComment, 25 * time.Hour, stateDone, false},
@@ -378,6 +404,9 @@ func TestStartupExpiresStaleQueuedRows(t *testing.T) {
 		reason, decision := "", ""
 		if r.state == stateDone {
 			reason, decision = reasonExpired, decisionDenied
+			if r.id == "fresh" {
+				reason = reasonInterrupted
+			}
 		}
 		if s, d, c := e.col(r.id, "state"), e.col(r.id, "deny_reason"), e.col(r.id, "decision"); s != r.state || d != reason || c != decision {
 			t.Errorf("%s: state = %q, deny_reason = %q, decision = %q", r.id, s, d, c)
@@ -391,7 +420,7 @@ func TestStartupExpiresStaleQueuedRows(t *testing.T) {
 	}
 	for _, s := range e.hub.sent {
 		got = append(got, s.causedBy)
-		if !strings.HasPrefix(s.body, "❌ denied: ") || !strings.Contains(s.body, "— expired") {
+		if !strings.HasPrefix(s.body, "❌ denied: ") || !(strings.Contains(s.body, "— expired") || (s.causedBy == "fresh" && strings.Contains(s.body, "— interrupted"))) {
 			t.Errorf("%s: reply = %q", s.causedBy, s.body)
 		}
 	}
