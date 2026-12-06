@@ -32,8 +32,15 @@ var (
 	// markdown のリンク。画面にはリンクの文字だけが出る
 	mdLinkRe = regexp.MustCompile(`\[([^\[\]]*)\](?:\([^()]*\)|\[[^\[\]]*\])?`)
 
+	// extension.GFM の中身のうち、表だけはメモリを使わないもの (table.go) に替える (issue #538)。
 	// 脚注は GFM の拡張に入っていない。GitHub は脚注を最後の段落の後ろに置くので、足しておく
-	markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote), goldmark.WithRendererOptions(gmhtml.WithUnsafe()))
+	markdown = goldmark.New(
+		goldmark.WithExtensions(extension.Linkify, sparseTable{}, extension.Strikethrough, extension.TaskList, extension.Footnote),
+		goldmark.WithRendererOptions(gmhtml.WithUnsafe()),
+	)
+
+	// footerSem は footer の描画の確認を同時に 1 件にする。重い本文が重なってもメモリが件数倍にならない (issue #538)
+	footerSem = make(chan struct{}, 1)
 )
 
 // confusables は footer の判定に使う字と見分けにくい字 (小文字化の後)。全部は挙げきれない。
@@ -145,6 +152,8 @@ func footerStaysVisible(posted, from string) bool {
 	if utf8.RuneCountInString(posted) > maxPostRunes {
 		return false
 	}
+	footerSem <- struct{}{}
+	defer func() { <-footerSem }()
 	want, ok := lastParagraph(footerLine(from))
 	if !ok {
 		return false
@@ -154,9 +163,12 @@ func footerStaysVisible(posted, from string) bool {
 }
 
 // lastParagraph は描画した結果の最後の要素が、どの要素にも入っていない <p> ならその文字列を返す。
-func lastParagraph(src string) (string, bool) {
+func lastParagraph(src string) (string, bool) { return lastParagraphOf(markdown, src) }
+
+// lastParagraphOf は描画に使う parser を指定する lastParagraph (test で写し元と比べる)。
+func lastParagraphOf(md goldmark.Markdown, src string) (string, bool) {
 	var out bytes.Buffer
-	if err := markdown.Convert([]byte(src), &out); err != nil {
+	if err := md.Convert([]byte(src), &out); err != nil {
 		return "", false
 	}
 	root := &xhtml.Node{Type: xhtml.ElementNode, Data: "body", DataAtom: atom.Body}
