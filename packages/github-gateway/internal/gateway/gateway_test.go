@@ -517,3 +517,65 @@ func TestBodyThatHidesFooterIsDenied(t *testing.T) {
 		t.Errorf("decision = %s, state = %s", d, s)
 	}
 }
+
+// 判定の最中に落ちた行は、次の起動で再判定せずに断り、監査に残す (#540)
+func TestJudgingRowIsDeniedOnStartupAndNotRejudged(t *testing.T) {
+	e := newEnv(t)
+	e.now = time.Now() // recover は起動時の時計で finished_at を書く
+	m := e.msg("@bridges-impl", "/issue comment kishibashi3/agent-hub#1\nx")
+	if err := e.g.audit.insert(row{
+		msgID: m.ID, from: m.Sender, receivedAt: stamp(e.now), op: opIssueComment, target: "kishibashi3/agent-hub#1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.g.audit.judging(m.ID); err != nil {
+		t.Fatal(err)
+	}
+	old := e.msg("@bridges-impl", "/issue comment kishibashi3/agent-hub#1\nx")
+	if err := e.g.audit.insert(row{
+		msgID: old.ID, from: old.Sender, receivedAt: stamp(e.now.Add(-25 * time.Hour)), op: opIssueComment,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.g.audit.judging(old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.start(); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{m.ID, old.ID} {
+		if s, d, r := e.col(id, "state"), e.col(id, "decision"), e.col(id, "deny_reason"); s != stateDone || d != decisionDenied || r != reasonJudgeInterrupted {
+			t.Errorf("%s: state = %s, decision = %s, deny_reason = %s", id, s, d, r)
+		}
+	}
+	if e.col(old.ID, "reply") != "" || e.col(m.ID, "reply") == "" {
+		t.Errorf("reply: old = %q, fresh = %q", e.col(old.ID, "reply"), e.col(m.ID, "reply"))
+	}
+	e.g.FlushReplies(context.Background(), e.hub)
+	if len(e.hub.sent) != 1 || !strings.Contains(e.hub.sent[0].body, "— judge-interrupted") {
+		t.Errorf("replies = %+v", e.hub.sent)
+	}
+	// 再配送されても実行せず、返信も増やさず、既読にする
+	if err := e.g.Handle(context.Background(), e.hub, m); err != nil {
+		t.Fatal(err)
+	}
+	if e.gh.postCount() != 0 || len(e.hub.sent) != 1 || !slices.Equal(e.hub.read, []string{m.ID}) {
+		t.Errorf("posts = %d, replies = %d, read = %v", e.gh.postCount(), len(e.hub.sent), e.hub.read)
+	}
+}
+
+// 判定を通った行は judging を経て running → done になり、断られた行も judging から閉じられる
+func TestJudgingStateDoesNotBreakNormalPaths(t *testing.T) {
+	e := newEnv(t)
+	ok := e.send("@bridges-impl", "/issue comment kishibashi3/agent-hub#1\nLGTM")
+	bad := e.send("@bridges-impl", "/issue comment kishibashi3/agent-hub#1\nLGTM\n\n<!--")
+	if e.col(ok.ID, "state") != stateDone || e.col(ok.ID, "decision") != decisionAllowed || e.gh.postCount() != 1 {
+		t.Errorf("ok: state = %s, posts = %d", e.col(ok.ID, "state"), e.gh.postCount())
+	}
+	if e.col(bad.ID, "state") != stateDone || e.col(bad.ID, "deny_reason") != reasonBadArgs {
+		t.Errorf("bad: state = %s, reason = %s", e.col(bad.ID, "state"), e.col(bad.ID, "deny_reason"))
+	}
+}

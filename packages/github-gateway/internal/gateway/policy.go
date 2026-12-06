@@ -40,13 +40,14 @@ var knownOps = []string{
 
 // 断る理由の語彙 (設計書 §3.4)。
 const (
-	reasonNoRole          = "no-role"
-	reasonOwnerNotAllowed = "owner-not-allowed"
-	reasonOpNotInRole     = "op-not-in-role"
-	reasonOpNotInRepo     = "op-not-in-repo"
-	reasonBadArgs         = "bad-args"
-	reasonExpired         = "expired"
-	reasonKeyUnavailable  = "key-unavailable"
+	reasonNoRole           = "no-role"
+	reasonOwnerNotAllowed  = "owner-not-allowed"
+	reasonOpNotInRole      = "op-not-in-role"
+	reasonOpNotInRepo      = "op-not-in-repo"
+	reasonBadArgs          = "bad-args"
+	reasonExpired          = "expired"
+	reasonKeyUnavailable   = "key-unavailable"
+	reasonJudgeInterrupted = "judge-interrupted"
 )
 
 // schedulerHandle には役を付けない (§3.1)。付けると /run_in 経由で誰でもその役で実行させられる。

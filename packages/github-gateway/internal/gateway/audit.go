@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
@@ -141,13 +142,19 @@ func (a *Audit) get(msgID string) (row, error) {
 
 // deny は queued の行を断りで閉じる。
 func (a *Audit) deny(msgID, reason, role, policySHA, reply, now string) error {
-	return a.transition(msgID, stateQueued, `decision=?, deny_reason=?, role=?, policy_sha=?, reply=?, finished_at=?, state=?`,
+	return a.transition(msgID, fromQueuedJudging, `decision=?, deny_reason=?, role=?, policy_sha=?, reply=?, finished_at=?, state=?`,
 		decisionDenied, reason, role, policySHA, reply, now, stateDone)
+}
+
+// judging は queued の行を judging にする。判定のうち、メモリを大きく使いうる部分
+// (本文の整形と footer の表示の確認) に入る前に通る。この状態のまま落ちた行は、次の起動で断る。
+func (a *Audit) judging(msgID string) error {
+	return a.transition(msgID, fromQueued, `state=?`, stateJudging)
 }
 
 // start は queued の行を running にする。実行の前に必ず通る。
 func (a *Audit) start(msgID, role, policySHA, keyID, scope, now string) error {
-	return a.transition(msgID, stateQueued, `decision=?, role=?, policy_sha=?, key_id=?, token_scope=?, started_at=?, state=?`,
+	return a.transition(msgID, fromQueuedJudging, `decision=?, role=?, policy_sha=?, key_id=?, token_scope=?, started_at=?, state=?`,
 		decisionAllowed, role, policySHA, keyID, scope, now, stateRunning)
 }
 
@@ -160,21 +167,33 @@ func (a *Audit) finish(msgID string, res result, reply, now string) error {
 	default:
 		return fmt.Errorf("audit: %s: %q is not a final state", msgID, res.state)
 	}
-	return a.transition(msgID, stateRunning,
+	return a.transition(msgID, fromRunning,
 		`state=?, deny_reason=?, http_status=?, github_request_id=?, result_url=?, error_detail=?, reply=?, finished_at=?`,
 		res.state, res.reason, res.httpStatus, res.requestID, res.url, res.detail, reply, now)
 }
 
 // allowWithoutWrite は GitHub に何も書かないコマンド (/ping) の行を閉じる。
 func (a *Audit) allowWithoutWrite(msgID, role, policySHA, reply, now string) error {
-	return a.transition(msgID, stateQueued, `decision=?, role=?, policy_sha=?, reply=?, finished_at=?, state=?`,
+	return a.transition(msgID, fromQueued, `decision=?, role=?, policy_sha=?, reply=?, finished_at=?, state=?`,
 		decisionAllowed, role, policySHA, reply, now, stateDone)
 }
 
-func (a *Audit) transition(msgID, from, set string, args ...any) error {
-	res, err := a.db.Exec(`UPDATE audit SET `+set+` WHERE msg_id=? AND state=?`, append(args, msgID, from)...)
-	return oneRow(res, err, "audit: %s is not in state %s", msgID, from)
+// transition は state が from のどれかの行を書き換える。
+func (a *Audit) transition(msgID string, from []string, set string, args ...any) error {
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(from)), ",")
+	args = append(args, msgID)
+	for _, f := range from {
+		args = append(args, f)
+	}
+	res, err := a.db.Exec(`UPDATE audit SET `+set+` WHERE msg_id=? AND state IN (`+marks+`)`, args...)
+	return oneRow(res, err, "audit: %s is not in state %s", msgID, strings.Join(from, "/"))
 }
+
+var (
+	fromQueued        = []string{stateQueued}
+	fromQueuedJudging = []string{stateQueued, stateJudging}
+	fromRunning       = []string{stateRunning}
+)
 
 // oneRow は UPDATE が 1 行を書き換えたことを確かめる。違えば format の error を返す。
 func oneRow(res sql.Result, err error, format string, args ...any) error {
@@ -199,6 +218,11 @@ func (a *Audit) running() ([]string, error) {
 // queuedBefore は t より前に受け取って queued のまま残っている行の msg_id。
 func (a *Audit) queuedBefore(t time.Time) ([]string, error) {
 	return a.ids(`SELECT msg_id FROM audit WHERE state = ? AND received_at < ? ORDER BY received_at`, stateQueued, stamp(t))
+}
+
+// judgingRows は judging のまま残っている行の msg_id。
+func (a *Audit) judgingRows() ([]string, error) {
+	return a.ids(`SELECT msg_id FROM audit WHERE state = ? ORDER BY received_at`, stateJudging)
 }
 
 // pendingReplies は返信をまだ送れていない行の msg_id。

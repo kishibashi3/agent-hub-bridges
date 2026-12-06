@@ -104,6 +104,15 @@ func (g *Gateway) recover() error {
 	if err := g.expireQueued(); err != nil {
 		return err
 	}
+	judging, err := g.audit.judgingRows()
+	if err != nil {
+		return err
+	}
+	for _, id := range judging {
+		if err := g.denyInterruptedJudging(id); err != nil {
+			return err
+		}
+	}
 	ids, err := g.audit.running()
 	if err != nil {
 		return err
@@ -157,6 +166,25 @@ func (g *Gateway) expireQueued() error {
 
 func (g *Gateway) expiredHint() string {
 	return fmt.Sprintf("依頼の有効期限は %s です。状況を確かめてから送り直してください", g.ttl)
+}
+
+// denyInterruptedJudging は判定の最中に落ちた行を断りで閉じる。同じ本文をもう一度判定すると
+// また落ちうるので、再判定しない。行は監査に残し、送り主には送り直しを促す。
+func (g *Gateway) denyInterruptedJudging(msgID string) error {
+	r, err := g.audit.get(msgID)
+	if err != nil {
+		return err
+	}
+	now := g.now()
+	reply := deniedReply(r.op, r.target, reasonJudgeInterrupted,
+		"判定の途中でゲートウェイが止まったため実行しません。本文を見直してから送り直してください")
+	if r.receivedAt < stamp(now.Add(-replyGiveUp)) {
+		reply = ""
+	}
+	role, _ := g.policy.Role(r.from)
+	slog.Warn("request was interrupted while being judged; denying without rejudging",
+		"msg_id", msgID, "from", r.from, "op", r.op, "target", r.target)
+	return g.audit.deny(msgID, reasonJudgeInterrupted, role, g.policy.SHA, reply, stamp(now))
 }
 
 func (g *Gateway) markInterrupted(msgID string) error {
@@ -219,6 +247,8 @@ func (g *Gateway) process(ctx context.Context, from string, msg agenthub.Message
 	switch prev, err := g.audit.get(msg.ID); {
 	case err == nil && prev.state == stateRunning:
 		return g.markInterrupted(msg.ID)
+	case err == nil && prev.state == stateJudging:
+		return g.denyInterruptedJudging(msg.ID)
 	case err == nil && prev.state != stateQueued:
 		slog.Info("duplicate delivery; not executing again", "msg_id", msg.ID, "state", prev.state)
 		return nil
@@ -287,6 +317,10 @@ func (g *Gateway) process(ctx context.Context, from string, msg agenthub.Message
 	}
 	if age := g.now().Sub(sent); age > g.ttl || age < -clockSkew {
 		return deny(reasonExpired, g.expiredHint())
+	}
+	// ここから先は本文の大きさに応じてメモリを使う。落ちたときに再判定しないよう、先に記録する
+	if err := g.audit.judging(msg.ID); err != nil {
+		return err
 	}
 	body := sanitizeBody(cmd.body)
 	posted := withFooter(body.text, from)
