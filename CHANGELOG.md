@@ -8,6 +8,10 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — github-gateway: footer の描画の確認が表でメモリを使い切る (issue #538)
+
+GFM の表は、本文の行の足りないセルを列数まで空のセルで埋めるので、セルの数が 列 × 行 になる (3000 列 × 15000 行の 42,004 字で 4 GiB を超えた)。確認に使う parser の表を、goldmark v1.8.7 の `extension/table.go` を写して本文の行を埋めないものに替えた (`internal/gateway/table.go`)。確認は semaphore で同時 1 件にした。確認の結果は変わらない (写し元との比較の試験あり)。
+
 ### Added — github-gateway: GitHub ゲートウェイ peer の骨格 (issue #407 I1)
 
 `packages/github-gateway` (Go)。非エージェント peer `@github` が DM の `/` コマンドを受け、表 (`policy.yaml`) で判定し、owner ごとの鍵 (構成 C0) で実行して SQLite に監査を残す。実行できる op は `/ping` と `issue.comment` だけ。既存の bridge の動作は変わらない (まだ起動していない)。

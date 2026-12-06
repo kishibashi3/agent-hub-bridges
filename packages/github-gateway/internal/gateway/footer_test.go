@@ -47,25 +47,29 @@ func TestWithFooter(t *testing.T) {
 	}
 }
 
-func TestFooterStaysVisible(t *testing.T) {
-	visible := []string{
+// footer の判定の本文。table_test.go の写し元との比較でも使う。
+var (
+	footerVisibleBodies = []string{
 		"", "LGTM", "<!-- note -->\nLGTM", "<details><summary>log</summary>\n\nx\n\n</details>",
 		"```go\nif a < b {}\n```", "~~~\n<!--\n~~~", "inline `<!--` and `<details>`", "a < b, x <- ch",
 		"- item\n\n> quote", "| a |\n|---|\n| 1 |", "- ```\n  in list", "text <div><!--</div>", "[^1] without definition", "x\n\n[^1]: unused",
 	}
-	hidden := []string{
+	footerHiddenBodies = []string{
 		"LGTM\n\n<!--", "@reviewer via @git<!--\n-->hub\n<!--", "<div>\n<!--",
 		"<details><summary>ok</summary>\n\nLGTM", "<details>", "text <details> text", "<div hidden>\n\nx",
 		"<table><tr><td>", "<del>\n\nx", "```\ncode", "~~~~\ncode\n~~~", "<pre>\nx", "<script>", "<style>",
 		"<textarea>", "LGTM[^1]\n\n[^1]: @reviewer via @git<!--\n-->hub", "<![CDATA[", "<?php", "<template>", "<select>", strings.Repeat("a", maxPostRunes),
 	}
+)
+
+func TestFooterStaysVisible(t *testing.T) {
 	for _, from := range []string{"@bridges-impl", "@_a_b_"} {
-		for _, body := range visible {
+		for _, body := range footerVisibleBodies {
 			if !footerStaysVisible(withFooter(body, from), from) {
 				t.Errorf("%s %q: rejected", from, body)
 			}
 		}
-		for _, body := range hidden {
+		for _, body := range footerHiddenBodies {
 			if footerStaysVisible(withFooter(body, from), from) {
 				t.Errorf("%s %.60q: accepted", from, body)
 			}
