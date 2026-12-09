@@ -47,6 +47,7 @@ const (
 	reasonBadArgs         = "bad-args"
 	reasonExpired         = "expired"
 	reasonKeyUnavailable  = "key-unavailable"
+	reasonInterrupted     = "interrupted" // 判定の途中で落ちた依頼 (起動時に断る)
 )
 
 // schedulerHandle には役を付けない (§3.1)。付けると /run_in 経由で誰でもその役で実行させられる。

@@ -8,6 +8,10 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — github-gateway: 判定の途中で落ちた依頼を再起動のたびに再判定しない (issue #540)
+
+起動時 (`recover`) に、前の起動が判定の途中で落ちて `queued` のまま残った行を `interrupted` で断り (`decision=denied`・返信を残す)、再配送されても既読にするだけにした。判定そのものが落ちる依頼で、`request_ttl` (既定 30 分) まで再起動が繰り返されるのを止める。却下は監査に残り、誤って断った場合は送り手が送り直せば足りる。
+
 ### Fixed — github-gateway: footer の描画の確認が表でメモリを使い切る (issue #538)
 
 GFM の表は、本文の行の足りないセルを列数まで空のセルで埋めるので、セルの数が 列 × 行 になる (3000 列 × 15000 行の 42,004 字で 4 GiB を超えた)。確認に使う parser の表を、goldmark v1.8.7 の `extension/table.go` を写して本文の行を埋めないものに替えた (`internal/gateway/table.go`)。確認は semaphore で同時 1 件にした。確認の結果は変わらない (写し元との比較の試験あり)。

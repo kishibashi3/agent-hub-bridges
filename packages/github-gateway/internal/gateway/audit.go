@@ -201,6 +201,11 @@ func (a *Audit) queuedBefore(t time.Time) ([]string, error) {
 	return a.ids(`SELECT msg_id FROM audit WHERE state = ? AND received_at < ? ORDER BY received_at`, stateQueued, stamp(t))
 }
 
+// queued は queued のまま残っている行の msg_id。
+func (a *Audit) queued() ([]string, error) {
+	return a.ids(`SELECT msg_id FROM audit WHERE state = ? ORDER BY received_at`, stateQueued)
+}
+
 // pendingReplies は返信をまだ送れていない行の msg_id。
 func (a *Audit) pendingReplies(now time.Time) ([]string, error) {
 	return a.ids(`SELECT msg_id FROM audit WHERE replied_at = '' AND reply <> '' AND finished_at >= ? ORDER BY finished_at`,
