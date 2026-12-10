@@ -178,3 +178,19 @@ func TestBuildEnv_GHRead(t *testing.T) {
 		t.Errorf("bad key: GH_TOKEN = %q, want unset (no fallback to write token)", v)
 	}
 }
+
+// hosts.yml を消せない (中身のある dir) 上に鍵も読めなくても、書き込みの token には戻らない。
+func TestApplyGHRead_UnremovableHostsYmlAndBadKey(t *testing.T) {
+	cfgDir := t.TempDir()
+	hosts := filepath.Join(cfgDir, "hosts.yml")
+	if err := os.MkdirAll(filepath.Join(hosts, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got := applyGHRead(slices.Clone(writeEnv), filepath.Join(t.TempDir(), "missing"), cfgDir)
+	if v, ok := envGet(got, "GH_TOKEN"); ok {
+		t.Errorf("GH_TOKEN present: %q", v)
+	}
+	if v, _ := envGet(got, "GH_CONFIG_DIR"); v != cfgDir {
+		t.Errorf("GH_CONFIG_DIR = %q, want %q", v, cfgDir)
+	}
+}

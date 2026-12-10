@@ -12,7 +12,7 @@
 // 空の dir のまま spawn し、ERROR をログに出す。gh は未認証になり、読み取りの失敗として見える。
 // 値はログに出さない (sha256 の先頭 8 桁のみ)。
 //
-// bridge-codex2/cmd/bridge/ghread.go と同じ内容 (両 module で共有する package が無いため複製している)。
+// bridge-claude2/cmd/bridge/ghread.go と同じ内容 (両 module で共有する package が無いため複製している)。
 package main
 
 import (
@@ -93,6 +93,9 @@ func applyGHRead(env []string, tokenFile, configDir string) []string {
 		slog.Error("runner: gh-read config dir 作成失敗 (gh は未認証になる)", "dir", configDir, "err", err)
 	} else if err := os.Remove(filepath.Join(configDir, "hosts.yml")); err == nil {
 		slog.Warn("runner: gh-read config dir に残っていた hosts.yml を消した", "dir", configDir)
+	} else if !os.IsNotExist(err) {
+		// 消せない hosts.yml が残ると、鍵が読めないときに gh がそれ (書き込みの token かもしれない) を使う
+		slog.Error("runner: gh-read config dir の hosts.yml を消せない (gh が使う恐れ)", "dir", configDir, "err", err)
 	}
 	out = append(out, "GH_CONFIG_DIR="+configDir)
 
