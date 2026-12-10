@@ -508,6 +508,8 @@ func (r *claudeRunner) spawnSubprocess(ctx context.Context, runID, resumeSession
 			env = append(filteredEnv(), "GH_TOKEN="+tok)
 		}
 	}
+	// #545 R1-b: --gh-read-token-file が on なら、GH_TOKEN を読み取り専用の鍵に差し替える。
+	env = applyGHRead(env, r.cfg.GHReadTokenFile, r.cfg.GHReadConfigDir)
 	// issue #395: ターンを越える処理を detach で切り離せるよう、置き場と依頼を渡す。
 	env = append(env, r.detachEnv(ctx)...)
 	// issue #264 方針 B: IAT あり/なし両経路で AGENT_HUB_BRIDGE=1 を付与し、plugin の

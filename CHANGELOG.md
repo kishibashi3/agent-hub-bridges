@@ -8,6 +8,10 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Added — bridge-claude2 / bridge-codex2: `--gh-read-token-file` (issue #545 R1-b)
+
+内側のプロセスの GitHub 認証を、読み取り専用の鍵だけにする flag (既定 off。off のとき env は変わらない)。on のとき spawn ごとに鍵ファイル (絶対 path・mode 0600) を読み、`GH_TOKEN` を鍵の値に差し替え (`GITHUB_TOKEN` は消す)、`GH_CONFIG_DIR` を `<journal dir>/gh-read/<participant>` の空の dir にして、共有の `hosts.yml` (書き込みの token) に `gh` が届かないようにする。鍵ファイルが無い・mode 違い・空のときは書き込みの token に戻らず、`GH_TOKEN` なしで spawn して ERROR を出す。`GITHUB_APP_*` (IAT) と同時指定、または相対 path のときは起動しない。設計: `docs/design-github-gateway.md` §3.6・§10.1。
+
 ### Fixed — github-gateway: 判定の途中で落ちた依頼を再起動のたびに再判定しない (issue #540)
 
 起動時 (`recover`) に、前の起動が判定の途中で落ちて `queued` のまま残った行を `interrupted` で断り (`decision=denied`・返信を残す)、再配送されても既読にするだけにした。判定そのものが落ちる依頼で、`request_ttl` (既定 30 分) まで再起動が繰り返されるのを止める。却下は監査に残り、誤って断った場合は送り手が送り直せば足りる。

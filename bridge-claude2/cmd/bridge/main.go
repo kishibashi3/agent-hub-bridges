@@ -126,6 +126,10 @@ type config struct {
 	MaxQueryRetries int
 	// JournalDir は journal / deferred 記録の保存先ディレクトリ (起動時に解決する)。
 	JournalDir string
+	// GHReadTokenFile は --gh-read-token-file (#545 R1-b、ghread.go)。"" = off (env を変えない)。
+	GHReadTokenFile string
+	// GHReadConfigDir は on のとき GH_CONFIG_DIR に入れる空の dir (<journal dir>/gh-read/<stateKey>)。
+	GHReadConfigDir string
 	// DetachDir は detach で切り離した処理の記録の置き場 (issue #395)。
 	// 起動時に必ず journal dir の下に決まる (parseConfig)。"" になるのは cfg を直接組む test だけで、
 	// そのときは claude に detach の env を渡さず、便も出さない。
@@ -166,6 +170,7 @@ func parseConfig() (*config, error) {
 		subprocessTimeout = flag.Duration("subprocess-timeout", -1, "claude subprocess max runtime per query (0 = no timeout; -1 = use AGENT_HUB_SUBPROCESS_TIMEOUT env or default 30m)")
 		maxQueryRetries   = flag.Int("max-query-retries", -1, "max retries on subprocess timeout per message (-1 = use AGENT_HUB_MAX_QUERY_RETRIES env or default 2; 0 = no retry)")
 		showVersion       = flag.Bool("version", false, "print version and exit")
+		ghReadTokenFile   = flag.String("gh-read-token-file", "", "absolute path of a read-only GitHub token file (mode 0600). On: spawned processes get GH_TOKEN from it and an empty GH_CONFIG_DIR, never the shared write token from ~/.config/gh/hosts.yml; the hub-connection GITHUB_PAT is NOT removed (default: off; cannot be combined with GITHUB_APP_*)")
 		reapLeftovers     = flag.Bool("reap-leftovers", false, "stop processes a tool left running (e.g. with &) after each run ends (default: AGENT_HUB_REAP_LEFTOVERS env or false = log only)")
 		addDirs           stringSlice
 	)
@@ -359,6 +364,14 @@ func parseConfig() (*config, error) {
 	}
 	// issue #395: detach の記録は journal dir の下に participant (tenant) ごとに置く
 	cfg.DetachDir = filepath.Join(resolvedJournalDir, "detached", cfg.stateKey())
+	// #545 R1-b: 読み取り専用の鍵。IAT と同時指定・相対 path は起動しない。
+	if err := validateGHReadFlag(*ghReadTokenFile, os.Getenv); err != nil {
+		return nil, err
+	}
+	if *ghReadTokenFile != "" {
+		cfg.GHReadTokenFile = *ghReadTokenFile
+		cfg.GHReadConfigDir = filepath.Join(resolvedJournalDir, "gh-read", cfg.stateKey())
+	}
 	return cfg, nil
 }
 
