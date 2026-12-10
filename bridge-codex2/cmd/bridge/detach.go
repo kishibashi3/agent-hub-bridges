@@ -236,7 +236,7 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 
 	fmt.Fprintf(stdout, "detached: id=%s pid=%d\noutput: %s\n%s"+
 		"When it ends (any exit code), a notice with the exit code and the tail of the output "+
-		"will arrive as a new message. Do not wait for it in this turn.\n",
+		"will arrive in this session. Do not wait for it in this turn.\n",
 		id, rec.SupervisorPID, rec.LogPath, scope)
 	return 0
 }
