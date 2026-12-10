@@ -748,7 +748,7 @@ func lockDetachDir(dir string) (func(), error) {
 func findRunningDuplicate(dir, session, cwd string, argv []string, now time.Time) *detachRecord {
 	for _, n := range scanUnnotifiedDetaches(dir, now) {
 		r := n.Record
-		if !n.Running || r.Session != session || r.Cwd != cwd || len(r.Argv) != len(argv) {
+		if !n.Running || r.SupervisorPID <= 0 || r.Session != session || r.Cwd != cwd || len(r.Argv) != len(argv) {
 			continue
 		}
 		same := true
