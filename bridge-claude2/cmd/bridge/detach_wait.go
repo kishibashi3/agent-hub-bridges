@@ -136,7 +136,10 @@ func settleDetaches(ctx context.Context, dir, session, msgID string, maxWait tim
 				running = append(running, n)
 			}
 		}
-		if len(running) == 0 || time.Since(start) >= maxWait {
+		// 終わった分があれば、他が走行中でも先に claim して返す (#547 (b): 1 本目の終了から 1 分以内に届ける)。
+		// 残りは次のターンの後の settleDetaches で待つ。
+		anyDone := len(mine) > len(running)
+		if len(running) == 0 || anyDone || time.Since(start) >= maxWait {
 			if len(mine) == 0 {
 				return nil, time.Since(start)
 			}
@@ -144,8 +147,11 @@ func settleDetaches(ctx context.Context, dir, session, msgID string, maxWait tim
 			if len(got) > 0 {
 				slog.Info("[detach] results handed to the originating task (issue #547)",
 					"count", len(got), "msg_id", msgID, "waited_s", int(time.Since(start).Seconds()))
+				return got, time.Since(start)
 			}
-			return got, time.Since(start)
+			if len(running) == 0 || time.Since(start) >= maxWait {
+				return got, time.Since(start)
+			}
 		}
 		if !logged {
 			ids := make([]string, 0, len(running))

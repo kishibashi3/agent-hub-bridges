@@ -65,6 +65,8 @@ func TestRunDetach_ReleasesLock(t *testing.T) {
 	if code := runDetach([]string{"--", "true"}, &out, &errOut); code != 0 {
 		t.Fatalf("runDetach = %d: %s", code, errOut.String())
 	}
+	// 見届け役はテストの後も TempDir へ書く。終わりを待ってから後始末へ進む (#556)。
+	waitAllDetachesDone(t, dir)
 	done := make(chan struct{})
 	go func() {
 		unlock, err := lockDetachDir(dir)

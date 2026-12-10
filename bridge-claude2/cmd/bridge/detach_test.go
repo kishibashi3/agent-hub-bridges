@@ -74,6 +74,19 @@ func waitDone(t *testing.T, dir string, rec detachRecord) detachResult {
 	return detachResult{}
 }
 
+// waitAllDetachesDone は dir の全ての記録に終了の記録が付くまで待つ。
+// 見届け役 (別プロセス) はテストの終了後も dir へ書くので、TempDir の後始末の前に待つ (#556)。
+func waitAllDetachesDone(t *testing.T, dir string) {
+	t.Helper()
+	recs, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, r := range recs {
+		if strings.HasSuffix(r, ".done.json") {
+			continue
+		}
+		waitDone(t, dir, detachRecord{ID: strings.TrimSuffix(filepath.Base(r), ".json")})
+	}
+}
+
 func TestDetach_ExitZero_RecordsResultAndOutput(t *testing.T) {
 	dir := setDetachEnv(t)
 	rec := startDetach(t, dir, "-name", "loop", "--", "for i in 1 2 3; do echo line$i; done")

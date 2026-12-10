@@ -79,7 +79,7 @@ func TestDetach_DuplicateRunning_NotStartedAgain(t *testing.T) {
 	if err := os.WriteFile(gate, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	waitAllDetachesDone(t, dir) // TempDir の後始末と見届け役の書き込みが競合しないように (#556)
 }
 
 // (a)(b) 待つ間は claude を呼ばず、終わったら結果を渡す。
@@ -250,5 +250,38 @@ func TestRunPersistentTask_QueryErrorReleasesClaimedResult(t *testing.T) {
 	_ = runPersistentTask(context.Background(), nil, mock, agenthubMsg("msg-1", "@planner"), "task", cfg, &activityTracker{}, newJournal(t.TempDir(), "test"))
 	if _, err := os.Stat(filepath.Join(spool, "d1.notified")); err == nil {
 		t.Fatal("claimed result must be released when the turn that carried it fails")
+	}
+}
+
+// #547 (b): 2 本以上待つとき、1 本目が終わった時点でその結果を返す (2 本目の終了を待たない)。
+func TestSettleDetaches_ReturnsFirstFinishedWithoutWaitingForRest(t *testing.T) {
+	dir := t.TempDir()
+	detachWaitPoll = 20 * time.Millisecond
+	t.Cleanup(func() { detachWaitPoll = 2 * time.Second })
+	putRunningRecord(t, dir, "d1", "@planner", "msg-1", "/w", []string{"a"})
+	putRunningRecord(t, dir, "d2", "@planner", "msg-1", "/w", []string{"b"})
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		finishRecord(t, dir, "d1", 0)
+	}()
+	start := time.Now()
+	got, _ := settleDetaches(context.Background(), dir, "@planner", "msg-1", time.Hour)
+	if len(got) != 1 || got[0].Record.ID != "d1" {
+		t.Fatalf("want only d1 handed over, got %+v", got)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Errorf("returned too late: %v", time.Since(start))
+	}
+	if detachFileExists(filepath.Join(dir, "d2.notified")) {
+		t.Error("running d2 must not be claimed")
+	}
+	// 残りは次の呼び出しで待つ
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		finishRecord(t, dir, "d2", 0)
+	}()
+	got, _ = settleDetaches(context.Background(), dir, "@planner", "msg-1", time.Hour)
+	if len(got) != 1 || got[0].Record.ID != "d2" {
+		t.Fatalf("want d2 on the next call, got %+v", got)
 	}
 }
