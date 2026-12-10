@@ -148,8 +148,8 @@ type config struct {
 	// ReapLeftovers は engine が終わった後に残った、その便の印を持つプロセスを止めるか (issue #377、
 	// leftover.go)。false (既定) ではログに出すだけ。--reap-leftovers / AGENT_HUB_REAP_LEFTOVERS で有効にする。
 	ReapLeftovers bool
-	// Delivery は便の受け取り方 (issue #562、delivery.go)。push (既定) = bridge が本文を渡す、
-	// pull = bridge は起こすだけで、席が get_messages で引く。-delivery / AGENT_HUB_DELIVERY で切り替える。
+	// Delivery は便の受け取り方 (issue #562、delivery.go)。push = bridge が本文を渡す (従来)、
+	// pull (既定) = bridge は起こすだけで、席が get_messages で引く。-delivery / AGENT_HUB_DELIVERY で切り替える。
 	Delivery deliveryMode
 	// IdleTimeout は warm idle タイムアウト時間 (issue #453)。
 	// 最後のメッセージ受信から IdleTimeout 経過したら graceful に終了する (exit code 0)。
@@ -174,7 +174,7 @@ func parseConfig() (*config, error) {
 		maxQueryRetries   = flag.Int("max-query-retries", -1, "max retries on subprocess timeout per message (-1 = use AGENT_HUB_MAX_QUERY_RETRIES env or default 2; 0 = no retry)")
 		showVersion       = flag.Bool("version", false, "print version and exit")
 		ghReadTokenFile   = flag.String("gh-read-token-file", "", "absolute path of a read-only GitHub token file (mode 0600). On: spawned processes get GH_TOKEN from it and an empty GH_CONFIG_DIR, never the shared write token from ~/.config/gh/hosts.yml; the hub-connection GITHUB_PAT is NOT removed (default: off; cannot be combined with GITHUB_APP_*)")
-		delivery          = flag.String("delivery", "push", "how messages reach the inner session: push (bridge claims and passes the body, default) | pull (bridge only wakes it; it fetches with get_messages and marks handled ones as read). Default: AGENT_HUB_DELIVERY env or push")
+		delivery          = flag.String("delivery", "pull", "how messages reach the inner session: pull (bridge only wakes it; it fetches with get_messages and marks handled ones as read, default) | push (bridge claims and passes the body). Default: AGENT_HUB_DELIVERY env or pull")
 		reapLeftovers     = flag.Bool("reap-leftovers", false, "stop processes a tool left running (e.g. with &) after each run ends (default: AGENT_HUB_REAP_LEFTOVERS env or false = log only)")
 		addDirs           stringSlice
 	)

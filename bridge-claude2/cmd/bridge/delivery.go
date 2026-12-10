@@ -1,7 +1,7 @@
 // delivery.go — 便の受け取り方 (issue #562)
 //
-// push (既定): bridge が便を取り、claim (既読) して、本文を prompt に埋めて claude に渡す (従来)。
-// pull: bridge は起こすだけ。便の本文は載せず、席 (内側の claude) が get_messages で引き、
+// push: bridge が便を取り、claim (既読) して、本文を prompt に埋めて claude に渡す (従来)。
+// pull (既定): bridge は起こすだけ。便の本文は載せず、席 (内側の claude) が get_messages で引き、
 // 対応した便だけを mark_as_read(message_ids) で既読にする。
 //
 // pull でも claim (claim.go) は wake の門として残す。claim を持つ側だけが起こす (#497)。
@@ -28,7 +28,7 @@ const (
 const deliveryEnv = "AGENT_HUB_DELIVERY"
 
 // resolveDelivery は -delivery を解決する。
-// 優先順位: フラグ (指定したとき) > AGENT_HUB_DELIVERY env > push (既定 = 従来の配達)。
+// 優先順位: フラグ (指定したとき) > AGENT_HUB_DELIVERY env > pull (既定)。従来の配達に戻すには -delivery=push / AGENT_HUB_DELIVERY=push。
 func resolveDelivery(flagSet bool, flagVal string) (deliveryMode, error) {
 	raw := flagVal
 	src := "-delivery"
@@ -36,7 +36,7 @@ func resolveDelivery(flagSet bool, flagVal string) (deliveryMode, error) {
 		raw = os.Getenv(deliveryEnv)
 		src = deliveryEnv
 		if raw == "" {
-			return deliveryPush, nil
+			return deliveryPull, nil
 		}
 	}
 	switch deliveryMode(raw) {

@@ -17,12 +17,13 @@ func TestResolveDelivery(t *testing.T) {
 		want    deliveryMode
 		wantErr bool
 	}{
-		{"default is push", false, "push", "", deliveryPush, false},
-		{"env pull", false, "push", "pull", deliveryPull, false},
+		{"default is pull", false, "pull", "", deliveryPull, false},
+		{"env push", false, "pull", "push", deliveryPush, false},
+		{"env pull", false, "pull", "pull", deliveryPull, false},
 		{"flag wins over env", true, "push", "pull", deliveryPush, false},
 		{"flag pull", true, "pull", "", deliveryPull, false},
 		{"bad flag", true, "bogus", "", "", true},
-		{"bad env", false, "push", "bogus", "", true},
+		{"bad env", false, "pull", "bogus", "", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
