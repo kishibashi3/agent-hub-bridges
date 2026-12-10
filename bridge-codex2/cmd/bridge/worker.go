@@ -229,10 +229,11 @@ func runHubSession(
 				continue
 			}
 
-			// issue #176: MarkAsRead を handleOne 前に呼ぶ
-			if err := client.MarkAsRead(ctx, msg.ID); err != nil {
-				slog.Warn("runHubSession: pre-process mark_as_read failed; cursor will guard on retry",
-					"msg_id", msg.ID, "err", err)
+			// issue #176: MarkAsRead を handleOne 前に呼ぶ。pull では席が先に既読にした便は起こさない (#562)
+			if !claimForWake(ctx, client, cfg, msg, "runHubSession") {
+				cursor = cursor.advance(msg)
+				saveCursor(cfg.stateKey(), cursor)
+				continue
 			}
 
 			handleErr := handleOne(ctx, client, runner, msg, cfg, tracker, journal)
@@ -346,9 +347,10 @@ func startupCatchup(
 
 		gapTracker.onMessageReceived(msg.ID)
 
-		if err := client.MarkAsRead(ctx, msg.ID); err != nil {
-			slog.Warn("[startup-catchup] pre-process mark_as_read failed; cursor will guard on retry",
-				"msg_id", msg.ID, "err", err)
+		if !claimForWake(ctx, client, cfg, msg, "[startup-catchup]") {
+			cursor = cursor.advance(msg)
+			saveCursor(cfg.stateKey(), cursor)
+			continue
 		}
 
 		handleErr := handleOne(ctx, client, runner, msg, cfg, tracker, journal)
@@ -656,8 +658,10 @@ func runGracefulDrain(
 
 	slog.Info("[drain] processing pending messages", "count", len(pending))
 	for _, msg := range pending {
-		if err := client.MarkAsRead(drainCtx, msg.ID); err != nil {
-			slog.Warn("[drain] mark_as_read failed", "msg_id", msg.ID, "err", err)
+		if !claimForWake(drainCtx, client, cfg, msg, "[drain]") {
+			cursor = cursor.advance(msg)
+			saveCursor(cfg.stateKey(), cursor)
+			continue
 		}
 		if err := handleOne(drainCtx, client, runner, msg, cfg, tracker, journal); err != nil {
 			slog.Error("[drain] handleOne error", "msg_id", msg.ID, "err", err)

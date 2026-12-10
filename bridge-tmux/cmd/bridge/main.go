@@ -451,9 +451,14 @@ func handleMessage(
 	prompt := formatPrompt(selfHandle, msg, time.Now())
 	if cfg.Delivery == deliveryPull {
 		// issue #562: 本文は載せず、席が get_thread / get_messages で引く。
-		// 起動元の便は起こす前に既読にする (claim)。失敗したら起こさず、次の poll で再試行する。
-		if err := client.MarkAsRead(ctx, msg.ID); err != nil {
-			slog.Warn("pull: claim (mark_as_read) failed; not waking, will retry on next poll", "msg_id", msg.ID, "err", err)
+		// 起動元の便は起こす前に既読にする (claim)。newly_marked が false (席が先に既読にした) なら起こさない。
+		// エラーは応答だけ失われた場合もあるので、起こさず消すより起こす側に倒す (claude2 claim.go と同じ)。
+		res, err := client.MarkAsReadResult(ctx, msg.ID)
+		if err != nil {
+			slog.Warn("pull: claim (mark_as_read) failed; claim owner unknown, waking anyway", "msg_id", msg.ID, "err", err)
+		} else if res.NewlyMarked != nil && !*res.NewlyMarked {
+			slog.Info("pull: skipping message already marked as read (taken by the seat or another reader)",
+				"msg_id", msg.ID, "from", msg.Sender)
 			return
 		}
 		prompt = formatWakePrompt(selfHandle, msg, time.Now())

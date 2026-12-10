@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -127,5 +131,51 @@ func TestHandleMessage_Pull(t *testing.T) {
 	}
 	if marks != 1 {
 		t.Errorf("mark_as_read called %d times, want 1 (claim only); calls: %v", marks, toolCalls)
+	}
+}
+
+// pull の claim: mark_as_read が newly_marked=false (席が先に既読にした) なら起こさない。
+// エラー (応答だけ失われた場合を含む) は便を消さないよう、起こす側に倒す (review #567 Critical 1 / Minor 2)。
+func TestHandleMessage_PullClaim(t *testing.T) {
+	cases := []struct {
+		name     string
+		reply    string // "" なら server を閉じて claim をエラーにする
+		wantWake int
+	}{
+		{"taken by the seat", `{"read":true,"newly_marked":false}`, 0},
+		{"newly marked", `{"read":true,"newly_marked":true}`, 1},
+		{"old hub", `ok`, 1},
+		{"claim error", "", 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req mcpRequest
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("mcp-session-id", "s")
+				if req.ID == nil {
+					w.WriteHeader(http.StatusAccepted)
+					return
+				}
+				text, _ := json.Marshal(c.reply)
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"content":[{"type":"text","text":%s}]}}`, *req.ID, text)
+			}))
+			client := newTestClient(t, srv.URL)
+			if c.reply == "" {
+				srv.Close()
+			} else {
+				defer srv.Close()
+			}
+			mock := newMockSession(false)
+			cfg := newTestConfig(t, "")
+			cfg.Delivery = deliveryPull
+			mgr := newSessionManager(cfg, mock)
+			msg := agenthub.Message{ID: "msg-2", Sender: "@planner", To: "@testuser", Body: "B"}
+			handleMessage(context.Background(), cfg, client, mgr, NewHealthState("single"), "@testuser", msg)
+			if len(mock.injectList) != c.wantWake {
+				t.Errorf("woke %d times, want %d", len(mock.injectList), c.wantWake)
+			}
+		})
 	}
 }
