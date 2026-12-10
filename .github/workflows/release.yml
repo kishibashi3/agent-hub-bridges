@@ -54,6 +54,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* \
             --verify-tag --title "$GITHUB_REF_NAME" --notes-file - <<'NOTES'
           Linux amd64 binaries and SHA-256 checksums for bridge-claude2 and bridge-codex2.
-
-          @codex-coder [bridge-codex2] (operator-supervised)
           NOTES
