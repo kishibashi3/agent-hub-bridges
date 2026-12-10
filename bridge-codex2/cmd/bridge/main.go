@@ -126,6 +126,9 @@ type config struct {
 	// ReapLeftovers は engine が終わった後に残った、その便の印を持つプロセスを止めるか (issue #377、
 	// leftover.go)。false (既定) ではログに出すだけ。--reap-leftovers / AGENT_HUB_REAP_LEFTOVERS で有効にする。
 	ReapLeftovers bool
+	// Delivery は便の受け取り方 (issue #562、delivery.go)。push (既定) = bridge が本文を渡す、
+	// pull = bridge は起こすだけで、席が get_messages で引く。--delivery / AGENT_HUB_DELIVERY で切り替える。
+	Delivery deliveryMode
 }
 
 func parseConfig() (*config, error) {
@@ -146,6 +149,7 @@ func parseConfig() (*config, error) {
 		showVersion       = flag.Bool("version", false, "print version and exit")
 		ghReadTokenFile   = flag.String("gh-read-token-file", "", "absolute path of a read-only GitHub token file (mode 0600). On: spawned processes get GH_TOKEN from it and an empty GH_CONFIG_DIR, never the shared write token from ~/.config/gh/hosts.yml; the hub-connection GITHUB_PAT is NOT removed (default: off; cannot be combined with GITHUB_APP_*)")
 		reapLeftovers     = flag.Bool("reap-leftovers", false, "stop processes a tool left running (e.g. with setsid ... &) after each run ends (default: AGENT_HUB_REAP_LEFTOVERS env or false = log only)")
+		delivery          = flag.String("delivery", "push", "how messages reach the inner session: push (bridge marks read and passes the body, default) | pull (bridge only wakes it; it fetches with get_messages and marks handled ones as read). Default: AGENT_HUB_DELIVERY env or push")
 		addDirs           stringSlice
 	)
 	flag.StringVar(&participantVal, "participant", "", "agent-hub handle (without @) [required]")
@@ -154,11 +158,19 @@ func parseConfig() (*config, error) {
 	flag.Var(&addDirs, "add-dir", "add extra directory to codex context (repeatable; only applied on new sessions)")
 	flag.Parse()
 	reapLeftoversSet := false
+	deliverySet := false
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "reap-leftovers" {
+		switch f.Name {
+		case "reap-leftovers":
 			reapLeftoversSet = true
+		case "delivery":
+			deliverySet = true
 		}
 	})
+	resolvedDelivery, err := resolveDelivery(deliverySet, *delivery)
+	if err != nil {
+		return nil, err
+	}
 	resolvedReapLeftovers, err := resolveReapLeftovers(reapLeftoversSet, *reapLeftovers)
 	if err != nil {
 		return nil, err
@@ -341,6 +353,7 @@ func parseConfig() (*config, error) {
 		SubprocessTimeout: resolvedSubprocessTimeout,
 		ScannerBufferSize: resolvedScannerBufferSize,
 		ReapLeftovers:     resolvedReapLeftovers,
+		Delivery:          resolvedDelivery,
 		ContextStage:      resolvedContextStage,
 		ThreadContext:     resolvedThreadContext,
 		// issue #436: detach の記録は journal と同じ dir の下に、tenant ごとに置く (stateKey で分ける)
@@ -624,6 +637,7 @@ func main() {
 		"subprocess_timeout_s", cfg.SubprocessTimeout.Seconds(),
 		"scanner_buffer_size", cfg.ScannerBufferSize,
 		"reap_leftovers", cfg.ReapLeftovers,
+		"delivery", string(cfg.Delivery),
 		"codex_home", cfg.CodexHomeDir,
 		"log_file", orDefault(cfg.LogFile, "(stderr only)"),
 	)

@@ -410,11 +410,17 @@ func handleOne(
 	// issue #340: 段 2 なら同じ鎖の前の便を hub から引いて添える。失敗したら添えずに処理する
 	// (添えた / 添えなかったは fetchThreadContext が固定キーで 1 行ログに出す)。
 	// 段 3 でも、文脈を添える。
-	var threadCtx string
-	if cfg.ContextStage == contextStageThread || cfg.ContextStage == contextStageRoot {
-		threadCtx = fetchThreadContext(ctx, client, msg, cfg.ThreadContext).Text
+	// issue #562: pull では本文も文脈も載せない (席が get_thread / get_messages で引く)。
+	var prompt string
+	if cfg.Delivery == deliveryPull {
+		prompt = formatWakePrompt("@"+cfg.User, msg, cfg.GitHubFooter, time.Now())
+	} else {
+		var threadCtx string
+		if cfg.ContextStage == contextStageThread || cfg.ContextStage == contextStageRoot {
+			threadCtx = fetchThreadContext(ctx, client, msg, cfg.ThreadContext).Text
+		}
+		prompt = formatPrompt("@"+cfg.User, msg, cfg.GitHubFooter, threadCtx, time.Now())
 	}
-	prompt := formatPrompt("@"+cfg.User, msg, cfg.GitHubFooter, threadCtx, time.Now())
 	_, err := runPromptReport(ctx, client, runner, msg, prompt, cfg, tracker, journal, nil, false)
 
 	// issue #341: 段 3 なら query() の後に対応表を更新する。

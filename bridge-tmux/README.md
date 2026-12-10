@@ -63,6 +63,7 @@ export GITHUB_PAT=ghp_xxxxx
 | `--model` | claude デフォルト | Claude model 名 |
 | `--idle-timeout` | 10m | warm session の idle kill 時間 |
 | `--no-bypass-permissions` | false | --dangerously-skip-permissions を付けない |
+| `--delivery` | push | 便の受け取り方 (env `AGENT_HUB_DELIVERY`、フラグ優先)。`push`: bridge が本文を prompt に載せる。`pull` (issue #562): bridge は起動元の便を既読にして起こすだけで、本文は席が `get_thread` / `get_messages` で引き、対応した便だけ `mark_as_read(message_ids)` する。不正値は起動を止める。`mark_as_read(all=true)` を止める仕組みは無く、prompt で使わないよう指示するだけ。 |
 
 ## 環境変数
 

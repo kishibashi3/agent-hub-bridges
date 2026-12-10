@@ -84,7 +84,17 @@ func TestFormatWakePrompt_EdgeCases(t *testing.T) {
 // 起動元の便は newly_marked を見ずに処理し、手順 4 は引いた便だけに当てる (review Minor 1)。
 func TestFormatWakePrompt_OriginIgnoresNewlyMarked(t *testing.T) {
 	got := formatWakePrompt("@w", agenthub.Message{ID: "id-3", Sender: "@a"}, "", time.Now())
-	for _, want := range []string{"起動元の便は bridge が取ってある", "`newly_marked` は見ずに、必ず処理する", "処理する前に"} {
+	for _, want := range []string{"必ず対応する", "`newly_marked` の規則は当てない", "処理する前に"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+}
+
+// 受信の作法の改訂 (roles-kaz 7d3c40d): get_messages は limit 付き・has_more は next_cursor・truncated は get_thread。
+func TestFormatWakePrompt_LimitAndTruncated(t *testing.T) {
+	got := formatWakePrompt("@w", agenthub.Message{ID: "id-4", Sender: "@a"}, "", time.Now())
+	for _, want := range []string{"`limit` 付き", "`has_more`", "`next_cursor`", "`truncated: true`", "`body_bytes`"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q:\n%s", want, got)
 		}
