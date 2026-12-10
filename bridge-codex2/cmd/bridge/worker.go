@@ -229,10 +229,11 @@ func runHubSession(
 				continue
 			}
 
-			// issue #176: MarkAsRead を handleOne 前に呼ぶ
-			if err := client.MarkAsRead(ctx, msg.ID); err != nil {
-				slog.Warn("runHubSession: pre-process mark_as_read failed; cursor will guard on retry",
-					"msg_id", msg.ID, "err", err)
+			// issue #176: MarkAsRead を handleOne 前に呼ぶ。pull では席が先に既読にした便は起こさない (#562)
+			if !claimForWake(ctx, client, cfg, msg, "runHubSession") {
+				cursor = cursor.advance(msg)
+				saveCursor(cfg.stateKey(), cursor)
+				continue
 			}
 
 			handleErr := handleOne(ctx, client, runner, msg, cfg, tracker, journal)
@@ -346,9 +347,10 @@ func startupCatchup(
 
 		gapTracker.onMessageReceived(msg.ID)
 
-		if err := client.MarkAsRead(ctx, msg.ID); err != nil {
-			slog.Warn("[startup-catchup] pre-process mark_as_read failed; cursor will guard on retry",
-				"msg_id", msg.ID, "err", err)
+		if !claimForWake(ctx, client, cfg, msg, "[startup-catchup]") {
+			cursor = cursor.advance(msg)
+			saveCursor(cfg.stateKey(), cursor)
+			continue
 		}
 
 		handleErr := handleOne(ctx, client, runner, msg, cfg, tracker, journal)
@@ -410,11 +412,17 @@ func handleOne(
 	// issue #340: 段 2 なら同じ鎖の前の便を hub から引いて添える。失敗したら添えずに処理する
 	// (添えた / 添えなかったは fetchThreadContext が固定キーで 1 行ログに出す)。
 	// 段 3 でも、文脈を添える。
-	var threadCtx string
-	if cfg.ContextStage == contextStageThread || cfg.ContextStage == contextStageRoot {
-		threadCtx = fetchThreadContext(ctx, client, msg, cfg.ThreadContext).Text
+	// issue #562: pull では本文も文脈も載せない (席が get_thread / get_messages で引く)。
+	var prompt string
+	if cfg.Delivery == deliveryPull {
+		prompt = formatWakePrompt("@"+cfg.User, msg, cfg.GitHubFooter, time.Now())
+	} else {
+		var threadCtx string
+		if cfg.ContextStage == contextStageThread || cfg.ContextStage == contextStageRoot {
+			threadCtx = fetchThreadContext(ctx, client, msg, cfg.ThreadContext).Text
+		}
+		prompt = formatPrompt("@"+cfg.User, msg, cfg.GitHubFooter, threadCtx, time.Now())
 	}
-	prompt := formatPrompt("@"+cfg.User, msg, cfg.GitHubFooter, threadCtx, time.Now())
 	_, err := runPromptReport(ctx, client, runner, msg, prompt, cfg, tracker, journal, nil, false)
 
 	// issue #341: 段 3 なら query() の後に対応表を更新する。
@@ -650,8 +658,10 @@ func runGracefulDrain(
 
 	slog.Info("[drain] processing pending messages", "count", len(pending))
 	for _, msg := range pending {
-		if err := client.MarkAsRead(drainCtx, msg.ID); err != nil {
-			slog.Warn("[drain] mark_as_read failed", "msg_id", msg.ID, "err", err)
+		if !claimForWake(drainCtx, client, cfg, msg, "[drain]") {
+			cursor = cursor.advance(msg)
+			saveCursor(cfg.stateKey(), cursor)
+			continue
 		}
 		if err := handleOne(drainCtx, client, runner, msg, cfg, tracker, journal); err != nil {
 			slog.Error("[drain] handleOne error", "msg_id", msg.ID, "err", err)

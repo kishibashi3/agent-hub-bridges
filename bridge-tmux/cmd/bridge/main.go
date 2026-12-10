@@ -66,6 +66,9 @@ type config struct {
 	LogLevel string
 	// HealthPort は --health-port フラグ。0 なら /health サーバー無効。
 	HealthPort int
+	// Delivery は便の受け取り方 (issue #562、delivery.go)。push (既定) = bridge が本文を渡す、
+	// pull = bridge は起こすだけで、席が get_messages で引く。--delivery / AGENT_HUB_DELIVERY で切り替える。
+	Delivery deliveryMode
 }
 
 func parseConfig() (*config, error) {
@@ -81,8 +84,19 @@ func parseConfig() (*config, error) {
 		fleetFile    = flag.String("fleet", "", "fleet YAML config file (multi-persona mode)")
 		logLevel     = flag.String("log-level", "info", "log level: debug|info|warn|error")
 		healthPort   = flag.Int("health-port", 0, "HTTP /health port (0 = disabled)")
+		delivery     = flag.String("delivery", "push", "how messages reach the inner session: push (bridge passes the body, default) | pull (bridge marks the origin message read and only wakes it; it fetches with get_messages). Default: AGENT_HUB_DELIVERY env or push")
 	)
 	flag.Parse()
+	deliverySet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "delivery" {
+			deliverySet = true
+		}
+	})
+	resolvedDelivery, err := resolveDelivery(deliverySet, *delivery)
+	if err != nil {
+		return nil, err
+	}
 
 	// --log-level 不正値は早期エラー (runtime fallback 禁止 — issue #149)
 	if err := validateLogLevel(*logLevel); err != nil {
@@ -152,6 +166,7 @@ func parseConfig() (*config, error) {
 		FleetFile:        *fleetFile,
 		LogLevel:         *logLevel,
 		HealthPort:       *healthPort,
+		Delivery:         resolvedDelivery,
 	}, nil
 }
 
@@ -434,6 +449,20 @@ func handleMessage(
 		"body_preview", truncate(msg.Body, 120))
 
 	prompt := formatPrompt(selfHandle, msg, time.Now())
+	if cfg.Delivery == deliveryPull {
+		// issue #562: 本文は載せず、席が get_thread / get_messages で引く。
+		// 起動元の便は起こす前に既読にする (claim)。newly_marked が false (席が先に既読にした) なら起こさない。
+		// エラーは応答だけ失われた場合もあるので、起こさず消すより起こす側に倒す (claude2 claim.go と同じ)。
+		res, err := client.MarkAsReadResult(ctx, msg.ID)
+		if err != nil {
+			slog.Warn("pull: claim (mark_as_read) failed; claim owner unknown, waking anyway", "msg_id", msg.ID, "err", err)
+		} else if res.NewlyMarked != nil && !*res.NewlyMarked {
+			slog.Info("pull: skipping message already marked as read (taken by the seat or another reader)",
+				"msg_id", msg.ID, "from", msg.Sender)
+			return
+		}
+		prompt = formatWakePrompt(selfHandle, msg, time.Now())
+	}
 	if err := manager.Handle(ctx, prompt); err != nil {
 		slog.Error("Handle error", "msg_id", msg.ID, "from", msg.Sender, "err", err)
 		health.RecordError(selfHandle, err.Error())
@@ -451,6 +480,9 @@ func handleMessage(
 		health.SetSessionAlive(selfHandle, true)
 	}
 
+	if cfg.Delivery == deliveryPull {
+		return // 起こす前に既読にしてある
+	}
 	if err := client.MarkAsRead(ctx, msg.ID); err != nil {
 		slog.Warn("mark_as_read failed", "msg_id", msg.ID, "err", err)
 	}

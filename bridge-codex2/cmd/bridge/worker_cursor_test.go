@@ -39,13 +39,16 @@ type mockHub struct {
 	thread string
 	// getThreadCalls は get_thread を受けた回数 (issue #397)。
 	getThreadCalls int
+	// markReply は mark_as_read が message_id ごとに返すテキスト。無ければ "ok" (newly_marked なし) を返す。
+	markReply map[string]string
 }
 
 // sentMessage は mock hub が受けた send_message の引数。
 type sentMessage struct {
-	To       string `json:"to"`
-	Message  string `json:"message"`
-	CausedBy string `json:"caused_by"`
+	MessageID string `json:"message_id"`
+	To        string `json:"to"`
+	Message   string `json:"message"`
+	CausedBy  string `json:"caused_by"`
 }
 
 func (h *mockHub) sentMessages() []sentMessage {
@@ -87,6 +90,13 @@ func newMockHub(t *testing.T, inbox ...string) *mockHub {
 			if req.Params.Name == "send_message" {
 				h.mu.Lock()
 				h.sent = append(h.sent, req.Params.Arguments)
+				h.mu.Unlock()
+			}
+			if req.Params.Name == "mark_as_read" {
+				h.mu.Lock()
+				if v, ok := h.markReply[req.Params.Arguments.MessageID]; ok {
+					text = v
+				}
 				h.mu.Unlock()
 			}
 			if req.Params.Name == "get_thread" {
