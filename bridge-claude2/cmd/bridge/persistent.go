@@ -163,14 +163,11 @@ func runPersistentTask(
 
 	// issue #547: この席の未回収の detach を journal から照合して引き継ぐ。
 	// 打ち切られた前のタスクが起動した処理を、新しいタスクが知らずに重ねて起動しないように。
+	var adoptedText string             // 引き継いだ detach の文。最初のターンの prompt にだけ載せる (#551)
 	var claimedDetaches []detachNotice // 結果を prompt に載せたが、まだ claude に渡せていないもの
 	var detachFollowup string          // 待っていた detach の結果。次のターンの prompt に足す
 	if cfg != nil && cfg.DetachDir != "" {
-		var adoptedText string
 		claimedDetaches, adoptedText = adoptDetaches(cfg.DetachDir, msg.Sender, msg.ID, time.Now())
-		if adoptedText != "" {
-			initialPrompt += "\n\n" + adoptedText
-		}
 	}
 	// claude に渡しきれないまま抜ける経路 (予算超過・query エラー・取り消し) では、claim した印を必ず外して
 	// 通常の便で出し直す (#547 review)。渡せたら下で claimedDetaches を空にする。
@@ -195,6 +192,10 @@ func runPersistentTask(
 			"【永続化タスク (issue #252)】この作業は完了まで継続します。"+
 			"bridge は最大 %d ターン、または %d 分まで実行を継続します。",
 			initialPrompt, maxTurns, int(timeBudget.Minutes()))
+	}
+
+	if adoptedText != "" {
+		prompt += "\n\n" + adoptedText
 	}
 
 	for turn := 0; turn < maxTurns && time.Now().Before(deadline); turn++ {

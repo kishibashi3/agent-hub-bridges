@@ -16,8 +16,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 )
@@ -64,6 +66,10 @@ func adoptDetaches(dir, session, msgID string, now time.Time) (claimed []detachN
 	if dir == "" {
 		return nil, ""
 	}
+	// spool の dir が無い席は、まだ detach を起動していない = 引き継ぐものが無い。黙って戻る (#551)。
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil, ""
+	}
 	unlock, err := lockDetachDir(dir)
 	if err != nil {
 		slog.Warn("[detach] adopt: lock failed", "err", err)
@@ -78,6 +84,7 @@ func adoptDetaches(dir, session, msgID string, now time.Time) (claimed []detachN
 		if n.Running {
 			if n.Record.CausedBy != msgID {
 				n.Record.CausedBy = msgID
+				n.Record.Adopted = true
 				if err := writeJSONFile(detachRecordPath(dir, n.Record.ID), n.Record); err != nil {
 					slog.Warn("[detach] adopt: re-point failed", "id", n.Record.ID, "err", err)
 				}
@@ -123,7 +130,9 @@ func settleDetaches(ctx context.Context, dir, session, msgID string, maxWait tim
 				continue
 			}
 			mine = append(mine, n)
-			if n.Running {
+			// 引き継いだ detach は待たない (長く走る前の処理で、新しいタスクが止まらないように。#551)。
+			// 終わっていれば、mine に入っているのでここで claim される。
+			if n.Running && !n.Record.Adopted {
 				running = append(running, n)
 			}
 		}
