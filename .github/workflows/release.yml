@@ -27,19 +27,21 @@ jobs:
           GOOS: linux
           GOARCH: amd64
         run: |
-          mkdir dist
+          dist="$RUNNER_TEMP/dist"
+          mkdir "$dist"
+          revision=$(git rev-parse HEAD)
           for bridge in bridge-claude2 bridge-codex2; do
             asset="$bridge-linux-amd64"
             (
               cd "$bridge"
               go build -trimpath -buildvcs=true \
                 -ldflags "-X main.version=$GITHUB_REF_NAME" \
-                -o "../dist/$asset" ./cmd/bridge
+                -o "$dist/$asset" ./cmd/bridge
             )
-            go version -m "dist/$asset" > "$RUNNER_TEMP/$asset.buildinfo"
-            grep -F "vcs.revision=$GITHUB_SHA" "$RUNNER_TEMP/$asset.buildinfo"
+            go version -m "$dist/$asset" > "$RUNNER_TEMP/$asset.buildinfo"
+            grep -F "vcs.revision=$revision" "$RUNNER_TEMP/$asset.buildinfo"
             (
-              cd dist
+              cd "$dist"
               sha256sum "$asset" > "$asset.sha256"
               sha256sum -c "$asset.sha256"
             )
@@ -49,7 +51,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* \
             --verify-tag --title "$GITHUB_REF_NAME" --notes-file - <<'NOTES'
           Linux amd64 binaries and SHA-256 checksums for bridge-claude2 and bridge-codex2.
 
