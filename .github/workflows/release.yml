@@ -1,0 +1,57 @@
+name: Release binaries
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bridge-claude2/go.mod
+          cache-dependency-path: |
+            bridge-claude2/go.sum
+            bridge-codex2/go.sum
+
+      - name: Build and verify Linux amd64 binaries
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          mkdir dist
+          for bridge in bridge-claude2 bridge-codex2; do
+            asset="$bridge-linux-amd64"
+            (
+              cd "$bridge"
+              go build -trimpath -buildvcs=true \
+                -ldflags "-X main.version=$GITHUB_REF_NAME" \
+                -o "../dist/$asset" ./cmd/bridge
+            )
+            go version -m "dist/$asset" > "$RUNNER_TEMP/$asset.buildinfo"
+            grep -F "vcs.revision=$GITHUB_SHA" "$RUNNER_TEMP/$asset.buildinfo"
+            (
+              cd dist
+              sha256sum "$asset" > "$asset.sha256"
+              sha256sum -c "$asset.sha256"
+            )
+          done
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-file - <<'NOTES'
+          Linux amd64 binaries and SHA-256 checksums for bridge-claude2 and bridge-codex2.
+
+          @codex-coder [bridge-codex2] (operator-supervised)
+          NOTES
