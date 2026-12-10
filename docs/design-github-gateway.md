@@ -136,7 +136,7 @@ kishibashi3 が挙げた止めたいこと（2026-11-26）は**例**で、範囲
 | `pr.review` | PR 番号 | `approve` / `request_changes` / `comment`, **sha** | API の `commit_id` に sha を渡す。見た head 以外への review にならない |
 | `pr.merge` | PR 番号 | **sha**, method | API の `sha` に渡す。head が変わっていれば GitHub が 409 で断る |
 | `push` | repo, branch | 下の §3.7 | |
-| `token.read` | — | — | **S3 の前に入れる**（§6.1）。読み取りトークン（§3.6 R1）を送り主の受け取り場所に書く。**値は DM に入れない** |
+| `token.read` | — | — | **段 1 では作らない。段 2（App の構成）に回す**（§3.6）。PAT の構成では、R1 の鍵は bridge が spawn ごとに鍵ファイルから読む（`--gh-read-token-file`）ので、ゲートウェイは配らない。App の構成に移ったら、ゲートウェイがそのファイルを書き直す側になる。**値は DM に入れない** |
 
 対象の書き方は `<owner>/<repo>#<n>` に固定する（owner を省略した形は受けない）。owner で鍵と許可が決まるため（§3.2・§3.3）。
 
@@ -293,24 +293,30 @@ SQLite（ゲートウェイの uid だけが書ける。**#409 で uid を分け
 
 ### 3.6 読み取り
 
-> **S3 の前に入れる（段 2 には回さない）。** S1・S2 では peer は今の `gh` を持ったままなので、読み取りは今のまま。C0 の鍵は OAuth token（classic と同じく `repo` scope が読み書き両方）なので、読み取り専用の鍵にはならない。**S3 で書き込みの資格情報を外すと読み取りも一緒に消える**ので、S3 の前に読み取りの手段が要る。R1 にする: owner ごとに読み取り専用の fine-grained PAT を 1 本ずつ（いまは 2 本）作る。R2（読み取りもゲートウェイに通す）は採らない。読み取りは `gh` 呼び出しの 9 割（§11）で、全部通すとゲートウェイが詰まり所として大きくなりすぎる。`org-b` の org 方針で fine-grained PAT が使えない場合だけ、その owner を R2 にする（未確認。§10.2 の 12）
+> **S3 の前に入れる（段 2 には回さない）。** S1・S2 では peer は今の `gh` を持ったままなので、読み取りは今のまま。C0 の鍵は OAuth token（classic と同じく `repo` scope が読み書き両方）なので、読み取り専用の鍵にはならない。**S3 で書き込みの資格情報を外すと読み取りも一緒に消える**ので、S3 の前に読み取りの手段が要る。R1 にする: owner ごとに読み取り専用の fine-grained PAT を 1 本ずつ（いまは 2 本）作る。R2（読み取りもゲートウェイに通す）は採らない。読み取りは `gh` 呼び出しの 9 割（§11）で、全部通すとゲートウェイが詰まり所として大きくなりすぎる。渡し方は **bridge の `--gh-read-token-file`**（下の「渡し方」）
 
 読み取り（`gh pr view` / `gh pr diff` / `gh pr checks` / `gh api` の GET）は peer の作業のほとんどを占める（未集計、S1 で測る）。これを全部ゲートウェイに通すと詰まり所が大きくなるので、2 案:
 
 - **R1（採る）**: ゲートウェイが**読み取り専用に絞ったトークン**（contents / pull_requests / issues / checks / actions すべて `read`、repo も絞る）を peer に渡す。peer は今の `gh` で読める。漏れても書けない
-  - App の構成: ゲートウェイが 1 時間のトークンを作って渡す
-  - PAT の構成: 読み取り専用の fine-grained PAT を事前に 1 本作り、ゲートウェイが渡す。**期限が PAT の期限（最長 366 日 か 無期限）になる**ので、漏れたときに読める期間が長い（§7.2）。classic PAT には読み取りだけの scope が無い（`repo` が読み書き両方）ので、classic しか使えない環境では R1 は成り立たず R2 になる
+  - App の構成（段 2）: ゲートウェイが 1 時間のトークンを作り、同じ鍵ファイルを書き直す
+  - PAT の構成（段 1）: 読み取り専用の fine-grained PAT を owner ごとに 1 本、人が作って鍵ファイルに置く。bridge が spawn ごとにそのファイルを読む（ゲートウェイは配らない）。期限は 90 日（読み取りだけが peer の手に残る唯一の GitHub の鍵になるため）。classic PAT には読み取りだけの scope が無い（`repo` が読み書き両方）ので、classic しか使えない環境では R1 は成り立たず R2 になる
 - R2: 読み取りもゲートウェイに通す。記録は全部残るが、待ちが増える
 
 **R1 を採る**（§10.1）。読み取りは peer の `gh` 呼び出しの 9 割を占める（§11）ので、R2 では詰まり所が大きすぎる。可逆なので、R1 で漏れが問題になれば R2 に戻せる。
 
-**渡し方（DM では渡さない）**: ゲートウェイの窓口は hub の DM なので、DM で渡すとトークンの値が hub の履歴と dashboard に残る。PAT の構成ではその値が最長 366 日か無期限で有効になる。そのため:
+**渡し方（DM では渡さない。`hosts.yml` にも書かない）**: `bridge-claude2` と `bridge-codex2` の `--gh-read-token-file <path>`（既定 off。#545 R1-b）。on のとき、bridge は spawn ごとに次をする:
 
-- ゲートウェイは、`token.read` を持つ役の peer ごとに**受け取りファイル**（例: `<peer の受け取り dir>/gh/hosts.yml`）にトークンを書く。peer の `gh` は `GH_CONFIG_DIR` をその dir にして読む（共有の `~/.config/gh` は使わない。§1.1 の `gh auth switch` の巻き込みもなくなる）
-- 受け取り dir は、その peer の uid とゲートウェイの uid だけが読める（#409 で uid を分けた後。分けるまでは同じ uid なので、どの peer も他の peer の読み取りトークンを読める。読み取り専用なので、漏れたときの影響は「読める」だけ）
-- App の構成ではゲートウェイが期限の前（例: 55 分ごと）に書き直す。PAT の構成では起動時に 1 回書き、PAT を入れ替えたときに書き直す
-- DM の `/token read` は「書き直して」の依頼だけで、返信には値を入れない（`ok: written <時刻>` だけ返す）
-- 未確認: `gh` が `hosts.yml` に書いた installation token / fine-grained PAT をそのまま使えるか（`GH_TOKEN` では使えることは今の IAT モードで確かめている）。S1 で 1 体で確かめる。使えなければ、bridge が spawn ごとにファイルから `GH_TOKEN` を読み込む形にする
+1. 鍵ファイルを読む。mode が 600 ちょうどでなければ読まない（通常のファイルでない・空のときも読まない）
+2. 内側のプロセスの env から `GH_TOKEN` と `GITHUB_TOKEN` を消し、`GH_TOKEN=<鍵の値>` を入れる
+3. `GH_CONFIG_DIR=<journal dir>/gh-read/<participant>`（`tenant` 指定時は `<tenant>__<participant>`）を入れる。この dir は空で、`hosts.yml` を置かない（残っていれば消す）。`gh auth token` / `gh auth switch` / `gh auth git-credential` が共有の `~/.config/gh/hosts.yml`（書き込みの token）を読まなくなる。git の credential helper（global の `gh auth git-credential`）は env を引き継ぐので、`git fetch` は R1 で通り、`git push` は 403 で断られる
+4. ログに `gh_read=on key_file=<path> key_sha256=<鍵の値の sha256 の先頭 8 桁>` を出す（値は出さない）
+
+- **鍵ファイルが読めないとき、書き込みの token に戻らない**（§3.4「別の鍵で試さない」と同じ）。`GH_TOKEN` を入れず、`GH_CONFIG_DIR` は空の dir のまま spawn し、ERROR をログに出す。`gh` は未認証になり、読み取りの失敗として peer に見える。戻ると、S3a で外したはずの書き込みが黙って戻るため
+- **IAT モード（`GITHUB_APP_ID` / `GITHUB_APP_PRIVATE_KEY` / `GITHUB_APP_INSTALLATION_ID` のどれか）と同時に指定されたら起動しない**（どちらの `GH_TOKEN` を入れるかが曖昧になる）。path は絶対 path だけ受け付ける
+- 1 peer 1 owner: bridge が渡す鍵は 1 本。peer は自分の owner の鍵を指定する。他の owner の private repo は読めない（public repo は fine-grained PAT でも読める）
+- 鍵の置き場: `~/.config/agent-hub-read/token-<owner>`（dir 700、ファイル 600）。書き込みの鍵（`~/.config/agent-hub-gateway/tokens/`）とは dir を分け、S3b でゲートウェイの dir ごと別の uid に移すときに読み取りの鍵を一緒に動かさないようにする。鍵の作成・配置・90 日ごとの作り直しは kishibashi3 本人の作業。値は DM・GitHub・ログに書かない
+- 入れ替え: ファイルを置き換えるだけ。bridge は次の spawn で新しい値を読むので respawn は要らない。**失うもの:** 内側のプロセスには spawn の時点の値が残る（入れ替えが効くのは次の spawn から）
+- `hosts.yml` にしない理由: 入れ替えが peer ごとの `hosts.yml` の書き直しになり、鍵の写しが peer の数だけできる。`gh` は `hosts.yml` より `GH_TOKEN` を優先する
 
 App の構成の R1 は、読み取りトークンを作るのがゲートウェイなので、ゲートウェイが落ちると最長 1 時間後に読み取りも止まる（§5.3）。
 
@@ -473,7 +479,7 @@ App なしの inbound で変わるもの:
 | **S0** | 本 doc。鍵の構成は段 1 では C0（いまある token 2 本、owner ごと。§7.1）に決まった。表（§3.2）の中身を決める: org-b の peer の一覧、`org-b/app` の op の上限（§10.2 の 3） | 今のまま | 表の初版が専用 repo に merge される（kishibashi3 本人。§3.8） | — |
 | **S1 観測** | ゲートウェイを起動し、`/ping` と `issue.comment` だけを、各 owner の 1 体ずつ（例: `@bridges-impl` と org-b の peer 1 体）から使う。§3.2.1 の表の依頼（例の①〜③と、例に無いもの）をわざと送り、表のとおりの理由で断られることも確かめる。同時に、peer が `gh` で何をしているかを session 記録から集計する（op 表の根拠） | 今のまま | op 表が集計で裏付けられる。待ち時間・失敗率が測れている | ゲートウェイを止める（peer は `gh` を持ったまま） |
 | **S2 併用** | peer の書き込みを順にゲートウェイに切り替える（persona doc / bridge の指示を変える）。`gh` はまだ持っている。`gh` で書き込もうとしたら PreToolUse フックで**警告して**ゲートウェイを案内する（拒否はまだしない）。planner の LGTM 判定をゲートウェイの footer に切り替える（§3.1） | 持っている（**ゲートウェイは助言**） | 迂回の件数（§9 M2）が 1 週間 0 | 指示とフックを戻す（peer ごと） |
-| **S3 外す** | peer から書き込みの資格情報を外す: ①`GH_TOKEN`（IAT モード）を渡さない ②`hosts.yml`（token 2 本とも）を peer の uid から読めなくする ③peer の `gh` は読み取りだけで動かす（R1 の読み取り鍵を S3 の前に入れる。§3.6・§10.2 の 12） ④ゲートウェイの鍵ファイル・監査 DB・起動設定・コードを peer から読み書きできなくする。**2 つに分ける**: S3a は peer ごとの flag（例: bridge の `--gateway-only`）で上の ①〜③ を切り替え、元の資格情報は消さずに残す。S3b は S3a で問題が出ないことをログで確かめてから元の資格情報を消す | **書けない** | 迂回の件数が 0 のまま、peer の作業が回る | S3a: その peer の flag を戻して respawn（元の資格情報は残っている）。S3b の後は戻せない（資格情報の作り直しになる）ので、S3b は S3a を全 peer で 1 日以上回してから |
+| **S3 外す** | peer から書き込みの資格情報を外す: ①`GH_TOKEN`（IAT モード）を渡さない ②`hosts.yml`（token 2 本とも）を peer の uid から読めなくする ③peer の bridge を `--gh-read-token-file` on にして、`gh` は読み取りの鍵だけで動かす（R1。§3.6・§10.1） ④ゲートウェイの鍵ファイル・監査 DB・起動設定・コードを peer から読み書きできなくする。**2 つに分ける**: S3a は peer ごとの flag（例: bridge の `--gateway-only`）で上の ①〜③ を切り替え、元の資格情報は消さずに残す。S3b は S3a で問題が出ないことをログで確かめてから元の資格情報を消す | **書けない** | 迂回の件数が 0 のまま、peer の作業が回る | S3a: その peer の flag を戻して respawn（元の資格情報は残っている）。S3b の後は戻せない（資格情報の作り直しになる）ので、S3b は S3a を全 peer で 1 日以上回してから |
 
 S3 の前提:
 
@@ -610,7 +616,13 @@ keys:
 - `account-b` の token は、見える `kishibashi3/*` の repo 28 個すべてで `viewerPermission` が `READ` → ②は鍵の上限でも止まる（コラボレーターを足せば変わる。足すのは広げる変更と同じく kishibashi3 本人の判断）
 - `account-b` は `org-b/app` で `ADMIN` → ③に鍵の上限は無い。表だけが止める
 
-**段 1 の S3 の前に足す鍵: owner ごとに読み取り専用の鍵 1 本**（§3.6 R1・§6.1）。書き込みの鍵とは別に持ち、`token.read` で peer に渡す。
+**段 1 の S3 の前に足す鍵: owner ごとに読み取り専用の鍵 1 本**（§3.6 R1・§6.1）。書き込みの鍵とは別に持ち、bridge が spawn ごとに鍵ファイルから読む（`--gh-read-token-file`。§3.6）。
+
+設定の例（R1 の鍵。ゲートウェイは読まない。bridge の起動引数）:
+
+```
+bridge-claude2 -p <handle> --gh-read-token-file /home/<user>/.config/agent-hub-read/token-kishibashi3   # 絶対 path だけ
+```
 
 **段 2 以降: 役 × owner ごとに 1 本**（fine-grained PAT か App にしたとき）。
 
@@ -676,7 +688,8 @@ keys:
 
 | | 決めたこと | 根拠 |
 |---|---|---|
-| 読み取り | **R1**（§3.6）。classic PAT しか使えない環境では R2。**2026-11-26: 段 2 には回さず、S3 の前に入れる**（C0 の鍵は読み取り専用にならないので、owner ごとに読み取り専用の鍵を足す。§6.1・§10.2 の 12） | 読み取りが `gh` 呼び出しの 9 割（§11） |
+| 読み取り | **R1**（§3.6）。classic PAT しか使えない環境では R2。**2026-11-26: 段 2 には回さず、S3 の前に入れる**（C0 の鍵は読み取り専用にならないので、owner ごとに読み取り専用の鍵を足す。§6.1・§10.1 の「読み取りの渡し方」） | 読み取りが `gh` 呼び出しの 9 割（§11） |
+| 読み取りの渡し方（#545 R1-b） | 読み取りは全 owner で R1（fine-grained PAT、owner ごとに 1 本、All repositories、読み取りだけ、90 日）。gateway-policy#3（`4ef8d6a`）で `org-b` が範囲から外れ、owner は個人アカウントの `kishibashi3` だけになったので、org の PAT 方針の問いは無くなった。org を owner に足すときは、足す PR の中でその org の PAT 方針を確かめ、fine-grained PAT が使えなければその PR で R2 にするかを kishibashi3 が決める。渡し方は bridge の `--gh-read-token-file`（§3.6）。`token.read` は段 1 では作らない | 設計: kishibashi3/agent-hub-bridges#545 の issuecomment-7574777321・7574805614 |
 | push | **P1**（§3.7） | PAT の構成では P1 しか成り立たない。App の構成でも鍵を peer に渡さない |
 | メンテの値 | **K = 3・窓 14 日、N = 60 日**（§3.8） | §11 の頻度。運用で直す |
 | 置く host | **bridge host**。鍵はゲートウェイ専用の uid だけが読める | P1 の bundle をファイルで受け渡すので peer と同じ host が要る。Pi5 に置いても peer の uid から ssh で辿れる（§6）ので隔離は増えない。Pi5 はメモリが逼迫している。**条件（鍵を peer と別 uid で持てる）は、#409 で peer の uid を `docker` / `sudo` から外して初めて満たせる** |
@@ -695,7 +708,7 @@ keys:
 | 8 | operator に非常口を持たせるか（§5.3。§3.8 の「operator も自分の行を広げられない」と合わせて決める） | **kishibashi3**（operator の権限を緩める話なので operator は決められない） |
 | 9 | uid の分け方 | **#409**。担当未定 |
 | 11 | C′ で machine user を作るか（無料の範囲では名義は 2 つまで。§7.4） | 1 に従属。C′ のときだけ |
-| 12 | **S3 の読み取りは R1 に決めた**（§3.6・§6.1）。決めていないのは、`org-b` の org 方針で読み取り専用の fine-grained PAT が使えるか（承認必須・禁止を org が設定できる。確かめていない）。使えなければその owner だけ R2 | S3 の前に確かめる。使えないときに R2 にするか、org 方針を変えてもらうかは kishibashi3 |
+| 12 | （閉じた。S3 の読み取りは R1 に決まり、`org-b` の org 方針の問いは gateway-policy#3 で範囲から外れて無くなった。§10.1 の「読み取りの渡し方」）| — |
 
 番号は旧 §10 のもの（4・6・7・10 は 10.1 に移した）。
 
@@ -767,5 +780,5 @@ keys:
 - publications#119: `gh pr view` で 2026-10-30 に merge 済みの PR（題「docs(ai): Agent Authority Control Plane 構想を公開」）と確かめた
 - 2026-11-26 の見直しで確かめたこと: issuecomment-7189759185（planner が kishibashi3 の要件を逐語で記録）。`gh auth status`（`kishibashi3`: `admin:public_key` `delete_repo` `gist` `project` `read:org` `repo` `workflow` / `account-b`: `gist` `read:org` `repo` `workflow`。token の値は表示していない）。`gh repo view --json viewerPermission` をアカウントごとに: `kishibashi3` → `kishibashi3/agent-hub-bridges` は `ADMIN`、`org-b/app` は見えない（`gh repo list org-b` も 0 件） / `account-b` → `org-b/app` は `ADMIN`、`kishibashi3` の repo（一覧で見える 28 個）はすべて `READ`。`gh repo list org-b`（すべて private）。`get_participants`（`org-b` の peer がどれかは確かめていない、§10.2 の 3）
 - 2026-11-26 の訂正（planner msg、issuecomment-7189759185 の書き直し後の版）: ①〜③は例で上限でも段 1 の目標でもない、何を止めるか・段の分け方は設計の中で決める。§11.3 / §11.4 の集計を §3.2.1 の op の分け方と役の ops の根拠に使った
-- 未確認: `org-b` の org の PAT 方針（fine-grained PAT の承認必須・禁止。§10.2 の 12）、`org-b` の repo のうち main が本番に出るもの・public のもの（§3.2.1 の手順 4 の (b)(c)）、`gh-watch` の実動作、peer ごとに絞った installation token の実挙動、名義を分けた approve が required review に数えられるか、GitHub の rate limit の現在値、codex の bridge の `gh` 操作（記録の場所）、**fine-grained PAT を API で作る手段・PAT の権限を API で引く手段が本当に無いか**（docs の該当ページに見当たらなかっただけ）、repo webhook で `workflow_run` を受けられるか（Availability に `repository` はあるが本文を逐語で読めていない。`check_suite` は確かめた、§4.1）、古い `commit_id` への approve の実挙動（docs の応答一覧からの判断。実機では試していない）、`gh` が `hosts.yml` の installation token / fine-grained PAT を使えるか（§3.6）、org が App の install をどう制限できるか、作者が自分の PR を approve できないことの docs 上の記述（今の運用で観測している事実として書いた）
+- 未確認: `org-b` の org の PAT 方針（fine-grained PAT の承認必須・禁止。org を owner に足すときに確かめる。§10.1 の「読み取りの渡し方」）、`org-b` の repo のうち main が本番に出るもの・public のもの（§3.2.1 の手順 4 の (b)(c)）、`gh-watch` の実動作、peer ごとに絞った installation token の実挙動、名義を分けた approve が required review に数えられるか、GitHub の rate limit の現在値、codex の bridge の `gh` 操作（記録の場所）、**fine-grained PAT を API で作る手段・PAT の権限を API で引く手段が本当に無いか**（docs の該当ページに見当たらなかっただけ）、repo webhook で `workflow_run` を受けられるか（Availability に `repository` はあるが本文を逐語で読めていない。`check_suite` は確かめた、§4.1）、古い `commit_id` への approve の実挙動（docs の応答一覧からの判断。実機では試していない）、`gh` が `hosts.yml` の installation token / fine-grained PAT を使えるか（§3.6）、org が App の install をどう制限できるか、作者が自分の PR を approve できないことの docs 上の記述（今の運用で観測している事実として書いた）
 

@@ -117,6 +117,10 @@ type config struct {
 	ContextStage contextStage
 	// ThreadContext は段 2 (thread) で添える量の上限 (issue #340、threadctx.go)。
 	ThreadContext threadContextConfig
+	// GHReadTokenFile は --gh-read-token-file (#545 R1-b、ghread.go)。"" = off (env を変えない)。
+	GHReadTokenFile string
+	// GHReadConfigDir は on のとき GH_CONFIG_DIR に入れる空の dir (<journal dir>/gh-read/<stateKey>)。
+	GHReadConfigDir string
 	// DetachDir は detach で切り離した処理の記録の置き場 (issue #397)。"" なら detach を使わない。
 	DetachDir string
 	// ReapLeftovers は engine が終わった後に残った、その便の印を持つプロセスを止めるか (issue #377、
@@ -140,6 +144,7 @@ func parseConfig() (*config, error) {
 		maxRetries        = flag.Int("max-retries", 10, "circuit breaker: max consecutive get_messages failures (0 = unlimited)")
 		subprocessTimeout = flag.Duration("subprocess-timeout", -1, "codex subprocess max runtime per query (0 = no timeout; -1 = use AGENT_HUB_SUBPROCESS_TIMEOUT env or default 30m)")
 		showVersion       = flag.Bool("version", false, "print version and exit")
+		ghReadTokenFile   = flag.String("gh-read-token-file", "", "absolute path of a read-only GitHub token file (mode 0600). On: spawned processes get GH_TOKEN from it and an empty GH_CONFIG_DIR, never the shared write token (default: off; cannot be combined with GITHUB_APP_*)")
 		reapLeftovers     = flag.Bool("reap-leftovers", false, "stop processes a tool left running (e.g. with setsid ... &) after each run ends (default: AGENT_HUB_REAP_LEFTOVERS env or false = log only)")
 		addDirs           stringSlice
 	)
@@ -304,7 +309,18 @@ func parseConfig() (*config, error) {
 	// journal dir を取得 (DetachDir の計算と migrateStateFiles に必要、issue #436)
 	journalDir := filepath.Dir(newJournal(stateKey).path)
 
+	// #545 R1-b: 読み取り専用の鍵。IAT と同時指定・相対 path は起動しない。
+	if err := validateGHReadFlag(*ghReadTokenFile, os.Getenv); err != nil {
+		return nil, err
+	}
+	ghReadConfigDir := ""
+	if *ghReadTokenFile != "" {
+		ghReadConfigDir = filepath.Join(journalDir, "gh-read", stateKey)
+	}
+
 	return &config{
+		GHReadTokenFile:   *ghReadTokenFile,
+		GHReadConfigDir:   ghReadConfigDir,
 		User:              participantVal,
 		DisplayName:       resolvedDisplayName,
 		AgentHubURL:       url,

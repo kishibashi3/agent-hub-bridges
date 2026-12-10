@@ -357,7 +357,8 @@ func (r *codexRunner) buildEnv() []string {
 			result = append(result, k+"="+v)
 		}
 	}
-	return result
+	// #545 R1-b: --gh-read-token-file が on なら、GH_TOKEN を読み取り専用の鍵に差し替える。
+	return applyGHRead(result, r.cfg.GHReadTokenFile, r.cfg.GHReadConfigDir)
 }
 
 // readOutput は codex --json JSONL 出力を読み取り、activity tracking を行う。
