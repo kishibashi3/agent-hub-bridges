@@ -8,7 +8,7 @@
 //
 //  1. タスクの始めに、この席の未回収の detach を journal (spool) から照合して引き継ぐ (adoptDetaches)。
 //     終了済みなら結果を渡し (便は出したことにする)、走行中なら id とコマンドを渡して、
-//     結果を待つ対象にこのタスクを結び直す。
+//     結果の便の宛先をこのタスクに結び直す (待つ対象にはしない。同じコマンドを detach し直したときだけ待つ)。
 //  2. 各ターンの後、このタスクが待つべき detach が走行中なら、再プロンプトせずに終わるのを待つ
 //     (settleDetaches)。待つ間はターンを使わず、時間予算も止める。終わったら結果を次のターンの
 //     prompt に載せる = 通常の受信便の後ろに並べずに、起動元のタスクへ届ける。
@@ -104,7 +104,7 @@ func adoptDetaches(dir, session, msgID string, now time.Time) (claimed []detachN
 		"今の依頼と関係するなら結果を使い、同じ処理を `detach` で重ねて起動しないでください" +
 		"(同じコマンドを同じ cwd で起動しても、走行中なら新しくは起動されません)。\n")
 	for _, n := range running {
-		fmt.Fprintf(&b, "\n- 走行中: detach id %s / cwd %s / command: %s / started_at %s\n  終わると結果がこのタスクに届く。このターンでは待たず、他の作業を進めるか、待つだけなら何もせずターンを終えてよい。\n",
+		fmt.Fprintf(&b, "\n- 走行中: detach id %s / cwd %s / command: %s / started_at %s\n  終わると結果がこのタスクに届く。今は待たない。この結果が要るなら、同じコマンドを同じ cwd で `detach` し直す (新しくは起動されず、タスクはターンを使わずに終わりを待つ)。要らないなら他の作業を進める (何もせずにターンを終えない)。\n",
 			n.Record.ID, n.Record.Cwd, truncate(strings.Join(n.Record.Argv, " "), 300), n.Record.StartedAt)
 	}
 	for _, n := range claimed {

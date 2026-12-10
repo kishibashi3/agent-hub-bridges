@@ -180,8 +180,18 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 	// #547: 同じ席 (spool は席ごと)・同じ依頼主・同じ cwd・同じコマンドの処理が走行中なら、
 	// 新しく起動せず、それに合流する (結果の便は今回の依頼に宛て直す)。
 	if dup := findRunningDuplicate(dir, session, cwd, argv, time.Now()); dup != nil {
-		if cb := os.Getenv(detachCausedByEnv); cb != "" && dup.CausedBy != cb {
+		// 引き継いだ detach に合流し直したら、このタスクが結果を待つ対象に戻す (Adopted を外す。#551 review)。
+		cb := os.Getenv(detachCausedByEnv)
+		changed := false
+		if cb != "" && dup.CausedBy != cb {
 			dup.CausedBy = cb
+			changed = true
+		}
+		if dup.Adopted {
+			dup.Adopted = false
+			changed = true
+		}
+		if changed {
 			if err := writeJSONFile(filepath.Join(dir, dup.ID+".json"), dup); err != nil {
 				fmt.Fprintf(stderr, "detach: re-point existing record: %v\n", err)
 			}

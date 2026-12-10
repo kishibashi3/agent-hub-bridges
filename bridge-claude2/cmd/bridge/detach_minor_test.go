@@ -79,3 +79,25 @@ func TestRunDetach_ReleasesLock(t *testing.T) {
 		t.Fatal("lock still held after runDetach returned")
 	}
 }
+
+// #551 review Critical 1: 引き継いだ detach を同じコマンドで detach し直すと、このタスクが待つ対象に戻る。
+func TestRunDetach_RejoinClearsAdopted(t *testing.T) {
+	dir := t.TempDir()
+	detachWaitPoll = 20 * time.Millisecond
+	t.Cleanup(func() { detachWaitPoll = 2 * time.Second })
+	cwd, _ := os.Getwd()
+	putRunningRecord(t, dir, "old", "@planner", "msg-OLD", cwd, []string{"sh", "-c", "sleep 100"})
+	adoptDetaches(dir, "@planner", "msg-NEW", time.Now())
+	t.Setenv(detachDirEnv, dir)
+	t.Setenv(detachSessionEnv, "@planner")
+	t.Setenv(detachCausedByEnv, "msg-NEW") // adopt が既に書き換え済み: CausedBy は変わらないが Adopted は外れる
+	var out, errOut bytes.Buffer
+	if code := runDetach([]string{"--", "sh", "-c", "sleep 100"}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "already running") {
+		t.Fatalf("runDetach = %d out=%q err=%q", code, out.String(), errOut.String())
+	}
+	start := time.Now()
+	settleDetaches(context.Background(), dir, "@planner", "msg-NEW", 300*time.Millisecond)
+	if time.Since(start) < 250*time.Millisecond {
+		t.Fatalf("rejoined detach should be waited for; returned after %v", time.Since(start))
+	}
+}
