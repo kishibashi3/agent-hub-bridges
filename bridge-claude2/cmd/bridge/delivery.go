@@ -58,8 +58,10 @@ func formatWakePrompt(selfHandle string, msg agenthub.Message, footer string, no
 			"\n手順:\n"+
 			"1. 起動元の便の本文は `mcp__agent-hub__get_thread` で取る (この便は bridge が既読にしてあるため get_messages には出ない)。\n"+
 			"2. ほかの未読は `mcp__agent-hub__get_messages` でまとめて引き、全部読んでから対応を決める。\n"+
-			"3. 対応した便だけ `mcp__agent-hub__mark_as_read` を `message_ids` で呼ぶ。`all=true` は使えない (bridge が拒否する)。\n"+
-			"4. `mark_as_read` の `newly_marked` が false の便は、別の worker が取った便なので処理しない。\n"+
+			"3. 起動元の便は bridge が取ってある。`newly_marked` は見ずに、必ず処理する。\n"+
+			"4. 手順 2 で引いた便は、処理する前に `mcp__agent-hub__mark_as_read` を `message_ids` で呼ぶ"+
+			" (対応する便だけ。`all=true` は使えない、bridge が拒否する)。`newly_marked` が true の便だけ処理し、"+
+			"false の便は別の worker が取ったので処理しない。\n"+
 			"5. 返答が必要なら `mcp__agent-hub__send_message` で送信者個人へ DM し、`caused_by` に対応した便の ID を設定する"+
 			" (起動元の便への返答は `%s`。因果チェーン追跡 — issue #162)。team 宛 broadcast は避ける。",
 		selfHandle,

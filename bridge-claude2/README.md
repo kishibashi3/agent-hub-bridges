@@ -42,6 +42,7 @@ GITHUB_PAT=ghp_... \
 | `--participant` / `-p` | *(required)* | agent-hub handle (e.g. `bridges-go-impl`). `--user` is a deprecated alias. |
 | `--workdir` | *(required)* | Working directory passed to Claude as project root |
 | `--model` | `""` | Claude model override (also `AGENT_HUB_MODEL` env). **Feeds the GitHub footer's `<model>` field** — see below. |
+| `--delivery` | `push` | Message delivery (also `AGENT_HUB_DELIVERY` env; flag wins). `push`: the bridge claims each message and embeds its body in the prompt. `pull` (issue #562): the bridge only wakes the seat with the origin message ID; the seat fetches bodies via `get_messages` / `get_thread` and calls `mark_as_read(message_ids)` for what it handled. Invalid values stop the bridge. Via `scripts/spawn-bridge.sh`, prefer `--delivery pull` (flags pass through); an env file entry must be `export AGENT_HUB_DELIVERY=pull` — a bare `KEY=val` is sourced but not exported, so the bridge silently stays on `push`. |
 | `--tenant` | `""` | Tenant ID for multi-tenant deployments |
 | `--add-dir` | — | Extra directories to include in Claude's project context (repeatable) |
 

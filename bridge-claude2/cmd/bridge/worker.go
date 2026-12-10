@@ -623,7 +623,8 @@ func handleOne(
 	// (添えた / 添えなかったは fetchThreadContext が固定キーで 1 行ログに出す)。
 	// 段 3 でも、文脈を添える。
 	var threadCtx string
-	if cfg.ContextStage == contextStageThread || cfg.ContextStage == contextStageRoot {
+	// pull では本文を載せないので、文脈も引かない (issue #562)。
+	if cfg.Delivery != deliveryPull && (cfg.ContextStage == contextStageThread || cfg.ContextStage == contextStageRoot) {
 		threadCtx = fetchThreadContext(ctx, client, msg, cfg.ThreadContext).Text
 	}
 	// issue #463: footer を query ごとに動的に生成し、実際のモデル名を反映する

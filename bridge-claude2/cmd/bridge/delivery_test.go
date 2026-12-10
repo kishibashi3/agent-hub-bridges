@@ -59,3 +59,34 @@ func TestFormatWakePrompt_NoBodyButOriginID(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatWakePrompt_EdgeCases(t *testing.T) {
+	now := time.Date(2026, 12, 10, 15, 34, 0, 0, time.UTC)
+	// timestamp が空: 送信時刻の行が消え、ほかは残る。
+	got := formatWakePrompt("@w", agenthub.Message{ID: "id-1", Sender: "@a"}, "", now)
+	if strings.Contains(got, "送信時刻") {
+		t.Errorf("empty timestamp must drop the 送信時刻 line:\n%s", got)
+	}
+	if !strings.Contains(got, "id-1") || !strings.Contains(got, "@a") {
+		t.Errorf("origin id / sender missing:\n%s", got)
+	}
+	// 送信者が空でも panic せず、ID は載る。
+	got = formatWakePrompt("@w", agenthub.Message{ID: "id-2"}, "", now)
+	if !strings.Contains(got, "id-2") {
+		t.Errorf("origin id missing:\n%s", got)
+	}
+	// detach の案内が入っている。
+	if !strings.Contains(got, detachGuidance) {
+		t.Errorf("detachGuidance missing:\n%s", got)
+	}
+}
+
+// 起動元の便は newly_marked を見ずに処理し、手順 4 は引いた便だけに当てる (review Minor 1)。
+func TestFormatWakePrompt_OriginIgnoresNewlyMarked(t *testing.T) {
+	got := formatWakePrompt("@w", agenthub.Message{ID: "id-3", Sender: "@a"}, "", time.Now())
+	for _, want := range []string{"起動元の便は bridge が取ってある", "`newly_marked` は見ずに、必ず処理する", "処理する前に"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+}
