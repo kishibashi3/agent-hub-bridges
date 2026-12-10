@@ -223,3 +223,7 @@ bridge-*/agenthubctl
 
 # Daily notes
 daily/
+
+# go build の成果物 (cmd/bridge で go build すると出る)
+/bridge-codex2/cmd/bridge/bridge
+/bridge-claude2/cmd/bridge/bridge
