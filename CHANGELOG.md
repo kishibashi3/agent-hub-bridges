@@ -8,6 +8,15 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — bridge-claude2: detach 周りの小さな改善 5 件 (issue #551)
+
+- 見届け役を起動できなかった記録 (pid なし) を、重複の判定で走行中とみなさない。再試行が `already running pid=0` で止まらない。
+- 引き継いだ detach の文は最初のターンの prompt にだけ載せる (継続ターンで毎回出て、終わった後も「走行中」と出ていた)。
+- spool のロックは、記録を書き終えたらすぐ外す (`describeDetachScope` の待ちの間、`adoptDetaches` を止めない)。
+- 引き継いだ detach (`adopted`) は、新しいタスクの待ちの対象にしない。結果は、終わっていればそのタスクに渡る。長く走る前の処理で、新しいタスクの最初のターンが止まらない。
+- 引き継いだ detach は、同じコマンドを同じ cwd で `detach` し直すと `adopted` が外れ、そのタスクが終わりを待つ対象に戻る (引き継ぎの案内文もそう書く)。待つだけのときに、ターンを使い切らずに済む。
+- spool の dir が無い席の `adoptDetaches` は、WARN を出さずに戻る。それ以外のロック失敗は WARN のまま。
+
 ### Fixed — bridge-codex2: 同じ detach を重ねて起動しない (issue #549 項目 2)
 
 - 同じ依頼主・同じ cwd・同じコマンド (argv の完全一致) の `detach` が走行中なら、新しく起動せず既存の id を返す (結果の便は今回の依頼に宛て直す)。bridge-claude2 (#547) と同じ挙動。spool の dir ロック (`.lock`) の下で判定する。

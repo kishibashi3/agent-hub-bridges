@@ -93,6 +93,9 @@ type detachRecord struct {
 	LogPath         string   `json:"log_path"`
 	SupervisorPID   int      `json:"supervisor_pid,omitempty"`
 	SupervisorStart uint64   `json:"supervisor_start,omitempty"` // /proc/<pid>/stat の starttime (pid 再利用の判定用)
+	// Adopted は前のタスクから引き継いだ detach (#551)。結果の便は引き継いだタスクに届くが、
+	// そのタスクは終わりを待たない (待つのは自分が起動した detach だけ)。
+	Adopted bool `json:"adopted,omitempty"`
 }
 
 // detachResult は終了の記録。
@@ -166,12 +169,29 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "detach: lock spool dir: %v\n", err)
 		return 1
 	}
-	defer unlock()
+	// ロックは記録を書き終えたらすぐ外す (describeDetachScope の待ちの間、adoptDetaches を止めない。#551)。
+	unlockOnce := func() {
+		if unlock != nil {
+			unlock()
+			unlock = nil
+		}
+	}
+	defer unlockOnce()
 	// #547: 同じ席 (spool は席ごと)・同じ依頼主・同じ cwd・同じコマンドの処理が走行中なら、
 	// 新しく起動せず、それに合流する (結果の便は今回の依頼に宛て直す)。
 	if dup := findRunningDuplicate(dir, session, cwd, argv, time.Now()); dup != nil {
-		if cb := os.Getenv(detachCausedByEnv); cb != "" && dup.CausedBy != cb {
+		// 引き継いだ detach に合流し直したら、このタスクが結果を待つ対象に戻す (Adopted を外す。#551 review)。
+		cb := os.Getenv(detachCausedByEnv)
+		changed := false
+		if cb != "" && dup.CausedBy != cb {
 			dup.CausedBy = cb
+			changed = true
+		}
+		if dup.Adopted {
+			dup.Adopted = false
+			changed = true
+		}
+		if changed {
 			if err := writeJSONFile(filepath.Join(dir, dup.ID+".json"), dup); err != nil {
 				fmt.Fprintf(stderr, "detach: re-point existing record: %v\n", err)
 			}
@@ -239,6 +259,7 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 	if err := writeJSONFile(filepath.Join(dir, id+".json"), rec); err != nil {
 		fmt.Fprintf(stderr, "detach: update record: %v\n", err)
 	}
+	unlockOnce()
 	_ = sup.Process.Release()
 	scope := describeDetachScope(readyR, id)
 
@@ -858,7 +879,9 @@ func lockDetachDir(dir string) (func(), error) {
 func findRunningDuplicate(dir, session, cwd string, argv []string, now time.Time) *detachRecord {
 	for _, n := range scanUnnotifiedDetaches(dir, now) {
 		r := n.Record
-		if !n.Running || r.Session != session || r.Cwd != cwd || len(r.Argv) != len(argv) {
+		// pid の無い記録 = 見届け役の起動に失敗した (記録はロックの下で pid まで書くので、
+		// 起動の途中の記録は他からは見えない)。走行中とみなさず、再試行を止めない (#551)。
+		if !n.Running || r.SupervisorPID <= 0 || r.Session != session || r.Cwd != cwd || len(r.Argv) != len(argv) {
 			continue
 		}
 		same := true
