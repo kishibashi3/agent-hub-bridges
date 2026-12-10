@@ -49,6 +49,8 @@
 //	                                        claude2 では warning を出して none で動く。それ以外の値は起動エラー。
 //	                                        thread = 段 2 (issue #340): 同じ鎖 (caused_by) の前の便を hub の get_thread で
 //	                                        引いて prompt に添える。none / last では claude2 の振る舞いは変わらない
+//	AGENT_HUB_DELIVERY          optional    便の受け取り方 pull | push (default: pull; issue #562。--delivery フラグが優先)。
+//	                                        pull は本文を載せず起こすだけ。push は bridge が本文を prompt に載せる
 //	AGENT_HUB_THREAD_MAX_MESSAGES optional  段 2 で添える前の便の数の上限 (default: 10。直近から数える)
 //	AGENT_HUB_THREAD_MAX_CHARS  optional    段 2 で添える本文の合計文字数の上限 (default: 8000)
 //	ENABLE_PERSISTENT_TASK_COMPLETION_MARKER optional true で完了マーカーが出るまで継続ターンを回す (issue #252)

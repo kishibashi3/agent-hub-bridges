@@ -22,6 +22,7 @@ func TestResolveDelivery(t *testing.T) {
 		{"env pull", false, "pull", "pull", deliveryPull, false},
 		{"flag wins over env", true, "push", "pull", deliveryPush, false},
 		{"flag pull", true, "pull", "", deliveryPull, false},
+		{"flag pull wins over env push", true, "pull", "push", deliveryPull, false},
 		{"bad flag", true, "bogus", "", "", true},
 		{"bad env", false, "pull", "bogus", "", true},
 	}

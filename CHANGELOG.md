@@ -8,6 +8,10 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Changed — bridge-claude2: `--delivery` の既定を `pull` にする (issue #562)
+
+- 既定が `push` から `pull` に変わる。bridge は本文を載せず起こすだけで、席が `get_messages` / `get_thread` で引く。従来の挙動は `--delivery push` か `export AGENT_HUB_DELIVERY=push` で戻せる。`pull` ではスレッドの文脈を bridge が引かないので、`AGENT_HUB_CONTEXT_STAGE=thread|root` は効かない。
+
 ### Fixed — bridge-claude2: detach 周りの小さな改善 5 件 (issue #551)
 
 - 見届け役を起動できなかった記録 (pid なし) を、重複の判定で走行中とみなさない。再試行が `already running pid=0` で止まらない。
