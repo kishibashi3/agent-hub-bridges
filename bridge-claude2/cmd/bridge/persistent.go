@@ -161,6 +161,26 @@ func runPersistentTask(
 	resumeEnabled := markerEnabled && enableTaskResume()
 	var session taskSession
 
+	// issue #547: この席の未回収の detach を journal から照合して引き継ぐ。
+	// 打ち切られた前のタスクが起動した処理を、新しいタスクが知らずに重ねて起動しないように。
+	var claimedDetaches []detachNotice // 結果を prompt に載せたが、まだ claude に渡せていないもの
+	var detachFollowup string          // 待っていた detach の結果。次のターンの prompt に足す
+	if cfg != nil && cfg.DetachDir != "" {
+		var adoptedText string
+		claimedDetaches, adoptedText = adoptDetaches(cfg.DetachDir, msg.Sender, msg.ID, time.Now())
+		if adoptedText != "" {
+			initialPrompt += "\n\n" + adoptedText
+		}
+	}
+	// claude に渡しきれないまま抜ける経路 (予算超過・query エラー・取り消し) では、claim した印を必ず外して
+	// 通常の便で出し直す (#547 review)。渡せたら下で claimedDetaches を空にする。
+	defer func() {
+		if cfg != nil && cfg.DetachDir != "" {
+			releaseDetaches(cfg.DetachDir, claimedDetaches)
+		}
+	}()
+	var detachWaitedTotal time.Duration // このタスクが detach を待った累計 (上限 detachWaitMax)
+
 	// 初回 prompt
 	var prompt string
 	if markerEnabled {
@@ -202,6 +222,10 @@ func runPersistentTask(
 						"作業を続けてください。",
 					turn+1, maxTurns, initialPrompt)
 			}
+		}
+
+		if turn > 0 && detachFollowup != "" {
+			prompt += detachFollowup // issue #547 (消すのは次の待ちの前。resume 失敗の再試行でも載せ直す)
 		}
 
 		slog.Info("[persistent] turn starting",
@@ -279,6 +303,9 @@ func runPersistentTask(
 			return err
 		}
 
+		// このターンの prompt に載せた detach の結果は claude に渡った
+		claimedDetaches = nil
+
 		// 完了マーカーを検出したか確認（feature flag が有効の場合のみ）
 		if markerEnabled {
 			if usage.CompletionMarkerUUID != "" {
@@ -293,6 +320,17 @@ func runPersistentTask(
 				// UUID が一致しない場合は警告
 				slog.Warn("[persistent] completion marker UUID mismatch — ignoring",
 					"expected", taskUUID, "got", usage.CompletionMarkerUUID, "turn", turn+1)
+			}
+			// issue #547: このタスクが流した detach が走行中なら、再プロンプトせず終わるのを待つ。
+			// 待つ間はターンを使わず、時間予算も止める。結果は次のターンの prompt に載せる。
+			claimedDetaches, detachFollowup = nil, ""
+			// 次のターンが無い (ターン数・時間予算とも) ときは claim しない。渡せない結果を握って失わないため。
+			if cfg != nil && cfg.DetachDir != "" && turn+1 < maxTurns && time.Now().Before(deadline) {
+				got, waited := settleDetaches(ctx, cfg.DetachDir, msg.Sender, msg.ID, detachWaitMax-detachWaitedTotal)
+				detachWaitedTotal += waited
+				deadline = deadline.Add(waited)
+				claimedDetaches = got
+				detachFollowup = detachResultsPrompt(got, cfg.DetachDir, time.Now())
 			}
 		} else {
 			// 完了マーカー機能が無効の場合は、query が成功したら終了する。

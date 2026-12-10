@@ -8,6 +8,13 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Fixed — bridge-claude2: detach の結果が起動元のタスクに戻り、同じ検査が重ねて起動されない (issue #547)
+
+- 永続化タスク (完了マーカー有効) は、そのタスクが流した `detach` が走行中のあいだ、再プロンプトせずに終わるのを待つ。待つ間はターンも時間予算も使わず (上限 4 時間)、終わったら結果を次のターンの prompt に載せる。通常の受信便の後ろには並ばない。
+- 同じ席・同じ依頼主・同じ cwd・同じコマンド (argv の完全一致) の `detach` が走行中なら、新しく起動せず既存の id を返す (結果の便は今回の依頼に宛て直す)。spool の dir ロック (`.lock`) の下で判定する。
+- 永続化タスクの始めに、同じ依頼主の未回収 (`.notified` なし) の detach を spool から照合して prompt に載せる。走行中のものは id・コマンドを示し、終了済みのものは結果を渡す (便は出したことにする)。
+- bridge-codex2 にも同じ形 (detach の便がループの空きを待つ) がある。本 PR の対象外。別の issue で扱う。
+
 ### Added — bridge-claude2 / bridge-codex2: `--gh-read-token-file` (issue #545 R1-b)
 
 内側のプロセスの GitHub 認証を、読み取り専用の鍵だけにする flag (既定 off。off のとき env は変わらない)。on のとき spawn ごとに鍵ファイル (絶対 path・mode 0600) を読み、`GH_TOKEN` を鍵の値に差し替え (`GITHUB_TOKEN` は消す)、`GH_CONFIG_DIR` を `<journal dir>/gh-read/<participant>` の空の dir にして、共有の `hosts.yml` (書き込みの token) に `gh` が届かないようにする。鍵ファイルが無い・mode 違い・空のときは書き込みの token に戻らず、`GH_TOKEN` なしで spawn して ERROR を出す。`GITHUB_APP_*` (IAT) と同時指定、または相対 path のときは起動しない。設計: `docs/design-github-gateway.md` §3.6・§10.1。

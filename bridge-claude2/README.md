@@ -117,6 +117,12 @@ hit its timeout, a background Agent) stops with it. The bridge therefore:
    elapsed time, output path and the tail of the output. The hub does not accept a DM to
    yourself, so this notice is injected inside the bridge, not sent through the hub. It is
    kept on disk, so a bridge restart does not lose it (`<id>.notified` marks it as sent);
+   Persistent tasks (issue #547): while a detach started by the running task is still
+   going, the task loop does not re-prompt (no turns, no time budget spent; capped at 4 h)
+   and hands the result to the next turn directly instead of queueing behind the inbox.
+   `detach` of the same command in the same cwd by the same requester while one is running
+   joins it (prints the existing id). A new task starts with the requester's unclaimed
+   detaches (running ones and finished results) from the spool in its prompt;
 4. if claude still does not exit within 10 s after its result, stops it as before
    (issue #374) and now also sends `(auto) bridge-claude2 notice: …` to the requester,
    so the stopped work does not vanish silently.
