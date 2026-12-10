@@ -791,6 +791,7 @@ ontologic#40 で、@reviewer の判定（Request Changes、head `505ef35`、2026
 |---|---|
 | `pr.review`（`approve` / `request_changes`、sha 付き。使えるのは A と C′ だけ。§7.4） | その sha への判定として記録する |
 | `pr.comment` で §3.1 の判定の行（最終行が `@reviewer via @github` に完全一致し、本文に `LGTM ✅`）に当たるもの | LGTM として、そのとき見た head への判定に記録する（段 1 の C0・B・C ではこちらが判定の唯一の経路） |
+| `pr.comment` で §3.1 の判定の行に当たり、本文に `Request Changes` の行があるもの（最終行が `@reviewer via @github` に完全一致） | Request Changes として、そのとき見た head への判定に記録する。`LGTM ✅` の行と同じ機械的な一致で、段 1 の C0・B・C ではこちらが Request Changes の唯一の経路（`pr.review request_changes` は A と C′ だけ） |
 | `push`（P1、§3.7） | head を更新し、既存の判定は「古い head への判定」にする |
 | `pr.merge` | 義務を全部閉じる |
 | `pr.create` | 状態を作る（head・著者を記録） |
@@ -844,7 +845,7 @@ ontologic#40 で、@reviewer の判定（Request Changes、head `505ef35`、2026
 |---|---|
 | 滞留の期限の値、義務の種類ごとに変えるか | 運用で直す。表に置く |
 | 期限の検出方式（内部タイマー / @scheduler） | ポーリングにしない |
-| 本文の判定（`LGTM ✅`）の拾い方 | §3.1 の footer の一致を数える案を軸に、`verdict=`（役で絞る前提）を足すか。`pr.review` は A と C′ だけ |
+| 本文の判定（`LGTM ✅` / `Request Changes`）の拾い方 | §3.1 の footer の一致を数える案を軸に、`verdict=`（役で絞る前提）を足すか。`pr.review` は A と C′ だけ。段 1 では両方とも `pr.comment` の本文から拾う（§12.3 の表） |
 | CI の状態の得方 | 照会 / `@gh-watch` |
 | 義務を負う者への知らせ、@muse の再通知 | |
 | 状態の置き場所（§3.5 の DB か別か） | |
