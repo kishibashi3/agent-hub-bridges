@@ -148,6 +148,9 @@ type config struct {
 	// ReapLeftovers は engine が終わった後に残った、その便の印を持つプロセスを止めるか (issue #377、
 	// leftover.go)。false (既定) ではログに出すだけ。--reap-leftovers / AGENT_HUB_REAP_LEFTOVERS で有効にする。
 	ReapLeftovers bool
+	// Delivery は便の受け取り方 (issue #562、delivery.go)。push (既定) = bridge が本文を渡す、
+	// pull = bridge は起こすだけで、席が get_messages で引く。-delivery / AGENT_HUB_DELIVERY で切り替える。
+	Delivery deliveryMode
 	// IdleTimeout は warm idle タイムアウト時間 (issue #453)。
 	// 最後のメッセージ受信から IdleTimeout 経過したら graceful に終了する (exit code 0)。
 	// 0 はタイムアウト無効を意味する。
@@ -171,6 +174,7 @@ func parseConfig() (*config, error) {
 		maxQueryRetries   = flag.Int("max-query-retries", -1, "max retries on subprocess timeout per message (-1 = use AGENT_HUB_MAX_QUERY_RETRIES env or default 2; 0 = no retry)")
 		showVersion       = flag.Bool("version", false, "print version and exit")
 		ghReadTokenFile   = flag.String("gh-read-token-file", "", "absolute path of a read-only GitHub token file (mode 0600). On: spawned processes get GH_TOKEN from it and an empty GH_CONFIG_DIR, never the shared write token from ~/.config/gh/hosts.yml; the hub-connection GITHUB_PAT is NOT removed (default: off; cannot be combined with GITHUB_APP_*)")
+		delivery          = flag.String("delivery", "push", "how messages reach the inner session: push (bridge claims and passes the body, default) | pull (bridge only wakes it; it fetches with get_messages and marks handled ones as read). Default: AGENT_HUB_DELIVERY env or push")
 		reapLeftovers     = flag.Bool("reap-leftovers", false, "stop processes a tool left running (e.g. with &) after each run ends (default: AGENT_HUB_REAP_LEFTOVERS env or false = log only)")
 		addDirs           stringSlice
 	)
@@ -180,11 +184,19 @@ func parseConfig() (*config, error) {
 	flag.Var(&addDirs, "add-dir", "add extra directory to Claude context (repeatable)")
 	flag.Parse()
 	reapLeftoversSet := false
+	deliverySet := false
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "reap-leftovers" {
+		switch f.Name {
+		case "reap-leftovers":
 			reapLeftoversSet = true
+		case "delivery":
+			deliverySet = true
 		}
 	})
+	resolvedDelivery, err := resolveDelivery(deliverySet, *delivery)
+	if err != nil {
+		return nil, err
+	}
 	resolvedReapLeftovers, err := resolveReapLeftovers(reapLeftoversSet, *reapLeftovers)
 	if err != nil {
 		return nil, err
@@ -359,6 +371,7 @@ func parseConfig() (*config, error) {
 		ContextStage:         resolvedContextStage,
 		ThreadContext:        resolvedThreadContext,
 		ReapLeftovers:        resolvedReapLeftovers,
+		Delivery:             resolvedDelivery,
 		IdleTimeout:          resolvedIdleTimeout,
 		DetachRetentionDays:  resolvedDetachRetentionDays,
 	}
@@ -617,6 +630,7 @@ func main() {
 		"max_query_retries", cfg.MaxQueryRetries,
 		"scanner_buffer_size", cfg.ScannerBufferSize,
 		"reap_leftovers", cfg.ReapLeftovers,
+		"delivery", string(cfg.Delivery),
 		"idle_timeout_s", cfg.IdleTimeout.Seconds(),
 		"detach_retention_days", cfg.DetachRetentionDays,
 		"add_dirs_count", len(cfg.AddDirs),

@@ -1,0 +1,70 @@
+// delivery.go — 便の受け取り方 (issue #562)
+//
+// push (既定): bridge が便を取り、claim (既読) して、本文を prompt に埋めて claude に渡す (従来)。
+// pull: bridge は起こすだけ。便の本文は載せず、席 (内側の claude) が get_messages で引き、
+// 対応した便だけを mark_as_read(message_ids) で既読にする。
+//
+// pull でも claim (claim.go) は wake の門として残す。claim を持つ側だけが起こす (#497)。
+// 同じ handle の bridge は 1 本を運用で担保する (server 側の予約は足さない)。
+package main
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+)
+
+// deliveryMode は便の受け取り方。
+type deliveryMode string
+
+const (
+	deliveryPush deliveryMode = "push"
+	deliveryPull deliveryMode = "pull"
+)
+
+// deliveryEnv は -delivery を指定しなかったときに見る env (issue #562)。
+const deliveryEnv = "AGENT_HUB_DELIVERY"
+
+// resolveDelivery は -delivery を解決する。
+// 優先順位: フラグ (指定したとき) > AGENT_HUB_DELIVERY env > push (既定 = 従来の配達)。
+func resolveDelivery(flagSet bool, flagVal string) (deliveryMode, error) {
+	raw := flagVal
+	src := "-delivery"
+	if !flagSet {
+		raw = os.Getenv(deliveryEnv)
+		src = deliveryEnv
+		if raw == "" {
+			return deliveryPush, nil
+		}
+	}
+	switch deliveryMode(raw) {
+	case deliveryPush, deliveryPull:
+		return deliveryMode(raw), nil
+	}
+	return "", fmt.Errorf("%s %q: must be push or pull", src, raw)
+}
+
+// formatWakePrompt は pull のときに claude に渡す起こす文面を組む (issue #562)。
+// 便の本文は載せない。載せるのは起動元の便の ID・送信者・送信時刻だけ。
+// 起動元の便は claim で既読になっているので get_messages には出ない。本文は get_thread で取る。
+func formatWakePrompt(selfHandle string, msg agenthub.Message, footer string, now time.Time) string {
+	base := fmt.Sprintf(
+		"あなたは agent-hub の peer worker `%s` として動いています。\n"+
+			"agent-hub に未読の便があります。この prompt には便の本文を載せていません。\n"+
+			"起動元の便: ID `%s`、送信者 %s\n"+
+			"%s"+
+			"\n手順:\n"+
+			"1. 起動元の便の本文は `mcp__agent-hub__get_thread` で取る (この便は bridge が既読にしてあるため get_messages には出ない)。\n"+
+			"2. ほかの未読は `mcp__agent-hub__get_messages` でまとめて引き、全部読んでから対応を決める。\n"+
+			"3. 対応した便だけ `mcp__agent-hub__mark_as_read` を `message_ids` で呼ぶ。`all=true` は使えない (bridge が拒否する)。\n"+
+			"4. `mark_as_read` の `newly_marked` が false の便は、別の worker が取った便なので処理しない。\n"+
+			"5. 返答が必要なら `mcp__agent-hub__send_message` で送信者個人へ DM し、`caused_by` に対応した便の ID を設定する"+
+			" (起動元の便への返答は `%s`。因果チェーン追跡 — issue #162)。team 宛 broadcast は避ける。",
+		selfHandle,
+		msg.ID, msg.Sender, formatSentAtLine(msg.Timestamp, now),
+		msg.ID,
+	)
+	return base + detachGuidance + footerInstruction(footer)
+}

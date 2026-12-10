@@ -633,6 +633,10 @@ func handleOne(
 	}
 	footer := buildGitHubFooter(cfg.Participant, bridgeType, model)
 	prompt := formatPrompt("@"+cfg.Participant, msg, footer, threadCtx, time.Now())
+	if cfg.Delivery == deliveryPull {
+		// issue #562: 本文は載せず、席が get_messages / get_thread で引く。
+		prompt = formatWakePrompt("@"+cfg.Participant, msg, footer, time.Now())
+	}
 
 	// issue #252 (#446): 永続化タスクモードで実行（完了マーカー機能の有効/無効は runPersistentTask 内で制御）
 	err := runPersistentTask(ctx, client, runner, msg, prompt, cfg, tracker, journal)

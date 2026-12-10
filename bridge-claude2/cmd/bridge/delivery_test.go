@@ -1,0 +1,61 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+)
+
+func TestResolveDelivery(t *testing.T) {
+	cases := []struct {
+		name    string
+		flagSet bool
+		flagVal string
+		env     string
+		want    deliveryMode
+		wantErr bool
+	}{
+		{"default is push", false, "push", "", deliveryPush, false},
+		{"env pull", false, "push", "pull", deliveryPull, false},
+		{"flag wins over env", true, "push", "pull", deliveryPush, false},
+		{"flag pull", true, "pull", "", deliveryPull, false},
+		{"bad flag", true, "bogus", "", "", true},
+		{"bad env", false, "push", "bogus", "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(deliveryEnv, c.env)
+			got, err := resolveDelivery(c.flagSet, c.flagVal)
+			if (err != nil) != c.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, c.wantErr)
+			}
+			if got != c.want {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestFormatWakePrompt_NoBodyButOriginID(t *testing.T) {
+	msg := agenthub.Message{
+		ID:        "11111111-2222-3333-4444-555555555555",
+		Sender:    "@planner",
+		To:        "@bridges-impl",
+		Body:      "SECRET-BODY-TEXT",
+		Timestamp: "2026-12-10T15:32:56.400Z",
+	}
+	got := formatWakePrompt("@bridges-impl", msg, "@bridges-impl [x]", time.Date(2026, 12, 10, 15, 34, 0, 0, time.UTC))
+	if strings.Contains(got, "SECRET-BODY-TEXT") {
+		t.Fatalf("wake prompt must not carry the body:\n%s", got)
+	}
+	for _, want := range []string{
+		msg.ID, "@planner", "get_thread", "get_messages", "message_ids", "all=true",
+		"newly_marked", "caused_by", "@bridges-impl [x]", "送信時刻",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("wake prompt missing %q:\n%s", want, got)
+		}
+	}
+}
