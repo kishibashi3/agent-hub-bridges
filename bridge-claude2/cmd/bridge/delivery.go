@@ -60,7 +60,8 @@ func formatWakePrompt(selfHandle string, msg agenthub.Message, footer string, no
 			"2. ほかの未読は `mcp__agent-hub__get_messages` を `limit` 付きで引く (`limit` なしは全件を 1 回で返し、本文の切り詰めも効かない)。"+
 			"`has_more` が true なら `next_cursor` で続きを引き、全部読んでから対応を決める。"+
 			"届いた順に 1 通ずつ処理せず、後の便が前の便の指示を取り消している・済ませていることがあるので、まだ有効な便だけに対応する。"+
-			"古くなった便は対応せずに既読にしてよい (既読にした旨を対応とみなす)。\n"+
+			"古くなった便は対応せずに既読にしてよい (既読にした旨を対応とみなす)。"+
+			"本文が `/` で始まるコマンド便と、@scheduler の自由文の差し戻し (「@scheduler は自由メッセージは受け付けません。」で始まる便) は bridge が自分で処理するので、触れずに残す。\n"+
 			"3. 本文に `truncated: true` が付いた便は、`mcp__agent-hub__get_thread` で全文を取ってから読む (原寸は `body_bytes`)。\n"+
 			"4. 手順 2 で引いた便は、処理する前に `mcp__agent-hub__mark_as_read` を `message_ids` で呼ぶ"+
 			" (対応する便だけ。`all=true` は使えない、bridge が拒否する)。`newly_marked` が true の便だけ処理し、"+

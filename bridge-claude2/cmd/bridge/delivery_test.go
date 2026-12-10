@@ -102,3 +102,12 @@ func TestFormatWakePrompt_LimitAndTruncated(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatWakePrompt_CommandAndBounceNote(t *testing.T) {
+	got := formatWakePrompt("@x", agenthub.Message{ID: "m1", Sender: "@y"}, "", time.Time{})
+	for _, want := range []string{"コマンド便", "@scheduler は自由メッセージは受け付けません。"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("wake prompt missing %q", want)
+		}
+	}
+}
