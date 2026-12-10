@@ -172,6 +172,14 @@ func runPersistentTask(
 			initialPrompt += "\n\n" + adoptedText
 		}
 	}
+	// claude に渡しきれないまま抜ける経路 (予算超過・query エラー・取り消し) では、claim した印を必ず外して
+	// 通常の便で出し直す (#547 review)。渡せたら下で claimedDetaches を空にする。
+	defer func() {
+		if cfg != nil && cfg.DetachDir != "" {
+			releaseDetaches(cfg.DetachDir, claimedDetaches)
+		}
+	}()
+	var detachWaitedTotal time.Duration // このタスクが detach を待った累計 (上限 detachWaitMax)
 
 	// 初回 prompt
 	var prompt string
@@ -231,9 +239,6 @@ func runPersistentTask(
 		// 誤動作する。stoppedCtx は Err() が non-nil だが Done() は閉じていないため、query を呼ぶべき。
 		select {
 		case <-ctx.Done():
-			if cfg != nil {
-				releaseDetaches(cfg.DetachDir, claimedDetaches) // #547: 渡せなかった結果は通常の便で出し直す
-			}
 			slog.Info("[persistent] task interrupted by context cancellation",
 				"task_uuid", taskUUID, "turn", turn+1, "err", ctx.Err())
 			return ctx.Err()
@@ -298,6 +303,9 @@ func runPersistentTask(
 			return err
 		}
 
+		// このターンの prompt に載せた detach の結果は claude に渡った
+		claimedDetaches = nil
+
 		// 完了マーカーを検出したか確認（feature flag が有効の場合のみ）
 		if markerEnabled {
 			if usage.CompletionMarkerUUID != "" {
@@ -316,8 +324,10 @@ func runPersistentTask(
 			// issue #547: このタスクが流した detach が走行中なら、再プロンプトせず終わるのを待つ。
 			// 待つ間はターンを使わず、時間予算も止める。結果は次のターンの prompt に載せる。
 			claimedDetaches, detachFollowup = nil, ""
-			if cfg != nil && cfg.DetachDir != "" && turn+1 < maxTurns {
-				got, waited := settleDetaches(ctx, cfg.DetachDir, msg.Sender, msg.ID)
+			// 次のターンが無い (ターン数・時間予算とも) ときは claim しない。渡せない結果を握って失わないため。
+			if cfg != nil && cfg.DetachDir != "" && turn+1 < maxTurns && time.Now().Before(deadline) {
+				got, waited := settleDetaches(ctx, cfg.DetachDir, msg.Sender, msg.ID, detachWaitMax-detachWaitedTotal)
+				detachWaitedTotal += waited
 				deadline = deadline.Add(waited)
 				claimedDetaches = got
 				detachFollowup = detachResultsPrompt(got, cfg.DetachDir, time.Now())

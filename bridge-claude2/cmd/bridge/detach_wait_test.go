@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
 	"os"
 	"path/filepath"
@@ -31,7 +32,7 @@ func finishRecord(t *testing.T, dir, id string, code int) {
 	t.Helper()
 	if err := writeJSONFile(filepath.Join(dir, id+".done.json"),
 		detachResult{ExitCode: code, EndedAt: time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
-		t.Fatal(err)
+		t.Error(err) // goroutine から呼ばれるので Fatal は使えない
 	}
 }
 
@@ -93,7 +94,7 @@ func TestSettleDetaches_WaitsThenHandsOverResult(t *testing.T) {
 		finishRecord(t, dir, "d1", 0)
 	}()
 	start := time.Now()
-	got, waited := settleDetaches(context.Background(), dir, "@planner", "msg-1")
+	got, waited := settleDetaches(context.Background(), dir, "@planner", "msg-1", time.Hour)
 	if len(got) != 1 || got[0].Record.ID != "d1" {
 		t.Fatalf("want d1 handed over, got %+v", got)
 	}
@@ -118,14 +119,14 @@ func TestSettleDetaches_CtxCancelDoesNotClaim(t *testing.T) {
 	putRunningRecord(t, dir, "d1", "@planner", "msg-1", "/w", []string{"x"})
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	got, _ := settleDetaches(ctx, dir, "@planner", "msg-1")
+	got, _ := settleDetaches(ctx, dir, "@planner", "msg-1", time.Hour)
 	if len(got) != 0 || detachFileExists(filepath.Join(dir, "d1.notified")) {
 		t.Fatalf("nothing should be claimed on cancel: %+v", got)
 	}
 }
 
 func TestSettleDetaches_NoDetach_ReturnsImmediately(t *testing.T) {
-	got, waited := settleDetaches(context.Background(), t.TempDir(), "@planner", "msg-1")
+	got, waited := settleDetaches(context.Background(), t.TempDir(), "@planner", "msg-1", time.Hour)
 	if got != nil || waited > time.Second {
 		t.Fatalf("got=%v waited=%v", got, waited)
 	}
@@ -223,3 +224,31 @@ func TestRunPersistentTask_ResumeShowsUnclaimedDetach(t *testing.T) {
 func agenthubMsg(id, sender string) agenthub.Message { return agenthub.Message{ID: id, Sender: sender} }
 
 func agenthubExtractUUID(prompt string) (string, bool) { return agenthub.ExtractCompletionUUID(prompt) }
+
+// 累計の上限が 0 なら待たず、走行中のものは claim しない (#547 review 修正 2)。
+func TestSettleDetaches_NoBudgetDoesNotWait(t *testing.T) {
+	dir := t.TempDir()
+	putRunningRecord(t, dir, "d1", "@planner", "msg-1", "/w", []string{"sleep 99"})
+	start := time.Now()
+	got, _ := settleDetaches(context.Background(), dir, "@planner", "msg-1", 0)
+	if len(got) != 0 || time.Since(start) > time.Second {
+		t.Fatalf("must not wait or claim a running detach: got=%+v", got)
+	}
+}
+
+// 結果を載せたターンの query がエラーで終わったら、claim の印を外して通常の便で出し直す (#547 review 修正 1)。
+func TestRunPersistentTask_QueryErrorReleasesClaimedResult(t *testing.T) {
+	spool := filepath.Join(t.TempDir(), "detached")
+	putRunningRecord(t, spool, "d1", "@planner", "msg-OLD", "/w", []string{"cargo test"})
+	finishRecord(t, spool, "d1", 0)
+	mock := &mockRunner{}
+	mock.queryFunc = func(ctx context.Context, prompt, sessionID string, tracker *activityTracker) (queryUsage, error) {
+		return queryUsage{}, errors.New("boom")
+	}
+	t.Setenv("ENABLE_PERSISTENT_TASK_COMPLETION_MARKER", "true")
+	cfg := &config{DetachDir: spool}
+	_ = runPersistentTask(context.Background(), nil, mock, agenthubMsg("msg-1", "@planner"), "task", cfg, &activityTracker{}, newJournal(t.TempDir(), "test"))
+	if _, err := os.Stat(filepath.Join(spool, "d1.notified")); err == nil {
+		t.Fatal("claimed result must be released when the turn that carried it fails")
+	}
+}

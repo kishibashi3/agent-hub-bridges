@@ -25,8 +25,8 @@ import (
 // detachWaitPoll は待っている間に spool を見に行く間隔。
 var detachWaitPoll = 2 * time.Second
 
-// detachWaitMax は 1 回の待ちの上限。見届け役が生きたまま終わらない detach で、席が際限なく塞がらないように。
-// 超えたら待つのをやめ、通常のターン消費に戻る。
+// detachWaitMax は 1 つのタスクが detach を待てる時間の累計の上限。見届け役が生きたまま終わらない detach で、
+// 席が際限なく塞がらないように。使い切ったら待つのをやめ、通常のターン消費に戻る。
 var detachWaitMax = 4 * time.Hour
 
 // ownedBy は n が、依頼 (session, msgID) から流した処理か。
@@ -109,7 +109,8 @@ func adoptDetaches(dir, session, msgID string, now time.Time) (claimed []detachN
 // settleDetaches はターンの後に、依頼 (session, msgID) から流した走行中の detach が終わるのを待つ (#547)。
 // 待つ間は claude を呼ばない (ターンを使わない)。終わったものは claim して返し、待った時間も返す
 // (呼び出し側が時間予算に足す)。ctx が取り消されたら、claim したものは外して返す。
-func settleDetaches(ctx context.Context, dir, session, msgID string) (claimed []detachNotice, waited time.Duration) {
+// maxWait はこの呼び出しで待てる上限 (タスク全体の残り)。0 以下なら待たず、終わったものだけ claim する。
+func settleDetaches(ctx context.Context, dir, session, msgID string, maxWait time.Duration) (claimed []detachNotice, waited time.Duration) {
 	if dir == "" {
 		return nil, 0
 	}
@@ -126,7 +127,7 @@ func settleDetaches(ctx context.Context, dir, session, msgID string) (claimed []
 				running = append(running, n)
 			}
 		}
-		if len(running) == 0 || time.Since(start) >= detachWaitMax {
+		if len(running) == 0 || time.Since(start) >= maxWait {
 			if len(mine) == 0 {
 				return nil, time.Since(start)
 			}
