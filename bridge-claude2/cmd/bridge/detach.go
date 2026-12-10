@@ -159,6 +159,29 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	cwd, _ := os.Getwd()
+	// #547: 記録の読み書きは dir のロックの下で行う。dedupe の判定と記録の作成の間に、
+	// 同じ処理を起動する別の detach が割り込んで、同じ処理が重ねて走るのを防ぐ。
+	unlock, err := lockDetachDir(dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "detach: lock spool dir: %v\n", err)
+		return 1
+	}
+	defer unlock()
+	// #547: 同じ席 (spool は席ごと)・同じ依頼主・同じ cwd・同じコマンドの処理が走行中なら、
+	// 新しく起動せず、それに合流する (結果の便は今回の依頼に宛て直す)。
+	if dup := findRunningDuplicate(dir, session, cwd, argv, time.Now()); dup != nil {
+		if cb := os.Getenv(detachCausedByEnv); cb != "" && dup.CausedBy != cb {
+			dup.CausedBy = cb
+			if err := writeJSONFile(filepath.Join(dir, dup.ID+".json"), dup); err != nil {
+				fmt.Fprintf(stderr, "detach: re-point existing record: %v\n", err)
+			}
+		}
+		fmt.Fprintf(stdout, "detached: id=%s pid=%d (already running — the same command in the same cwd; not started again)\noutput: %s\n"+
+			"When it ends (any exit code), a notice with the exit code and the tail of the output "+
+			"will arrive in this session. Do not wait for it in this turn.\n",
+			dup.ID, dup.SupervisorPID, dup.LogPath)
+		return 0
+	}
 	id := newDetachID(time.Now())
 	rec := detachRecord{
 		ID:        id,
@@ -290,13 +313,26 @@ func runDetachedCommand(rec detachRecord) detachResult {
 
 // detachNotice は便 1 通ぶん。
 type detachNotice struct {
-	Record detachRecord
-	Result *detachResult // nil = 見届け役ごと消えた (終了の記録なし)
-	Lost   string        // Result が nil のときの理由
+	Record  detachRecord
+	Result  *detachResult // nil = 見届け役ごと消えた (終了の記録なし)
+	Lost    string        // Result が nil のときの理由
+	Running bool          // 走行中 (scanUnnotifiedDetaches だけが立てる。便は出さない。#547)
 }
 
 // pendingDetachNotices は dir にある、終わったのにまだ便を出していない処理を古い順に返す。
 func pendingDetachNotices(dir string, now time.Time) []detachNotice {
+	var out []detachNotice
+	for _, n := range scanUnnotifiedDetaches(dir, now) {
+		if !n.Running {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// scanUnnotifiedDetaches は dir にある、まだ便を出していない処理を古い順に返す。
+// 終わった・消えたものに加えて、走行中のものも Running=true で返す (#547)。
+func scanUnnotifiedDetaches(dir string, now time.Time) []detachNotice {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -338,7 +374,9 @@ func pendingDetachNotices(dir string, now time.Time) []detachNotice {
 				continue
 			}
 			out = append(out, detachNotice{Record: rec, Lost: lost})
+			continue
 		}
+		out = append(out, detachNotice{Record: rec, Running: true})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Record.ID < out[j].Record.ID })
 	return out
@@ -796,6 +834,47 @@ func cleanupOldDetachFiles(dir string, now time.Time, retentionDays int) {
 // ──────────────────────────────────────────────────────────────────────── //
 // ファイル・/proc のユーティリティ                                          //
 // ──────────────────────────────────────────────────────────────────────── //
+
+// lockDetachDir は dir の detach の記録を読み書きするためのロックを取る (#547)。
+// 返した関数でロックを外す。
+func lockDetachDir(dir string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+	}, nil
+}
+
+// findRunningDuplicate は dir に、同じ依頼主 (session)・cwd・argv で走行中の処理があれば返す (#547)。
+// 走行中 = 終了の記録が無く、見届け役が生きていて、便をまだ出していない。
+// argv は文字列として完全一致で比べる (正規化はしない。空白だけ違うコマンドは別の処理とみなす)。
+func findRunningDuplicate(dir, session, cwd string, argv []string, now time.Time) *detachRecord {
+	for _, n := range scanUnnotifiedDetaches(dir, now) {
+		r := n.Record
+		if !n.Running || r.Session != session || r.Cwd != cwd || len(r.Argv) != len(argv) {
+			continue
+		}
+		same := true
+		for i := range argv {
+			if r.Argv[i] != argv[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			rec := r
+			return &rec
+		}
+	}
+	return nil
+}
 
 // newDetachID は時刻順に並ぶ一意な id を返す。
 func newDetachID(now time.Time) string {

@@ -161,6 +161,18 @@ func runPersistentTask(
 	resumeEnabled := markerEnabled && enableTaskResume()
 	var session taskSession
 
+	// issue #547: この席の未回収の detach を journal から照合して引き継ぐ。
+	// 打ち切られた前のタスクが起動した処理を、新しいタスクが知らずに重ねて起動しないように。
+	var claimedDetaches []detachNotice // 結果を prompt に載せたが、まだ claude に渡せていないもの
+	var detachFollowup string          // 待っていた detach の結果。次のターンの prompt に足す
+	if cfg != nil && cfg.DetachDir != "" {
+		var adoptedText string
+		claimedDetaches, adoptedText = adoptDetaches(cfg.DetachDir, msg.Sender, msg.ID, time.Now())
+		if adoptedText != "" {
+			initialPrompt += "\n\n" + adoptedText
+		}
+	}
+
 	// 初回 prompt
 	var prompt string
 	if markerEnabled {
@@ -204,6 +216,10 @@ func runPersistentTask(
 			}
 		}
 
+		if turn > 0 && detachFollowup != "" {
+			prompt += detachFollowup // issue #547 (消すのは次の待ちの前。resume 失敗の再試行でも載せ直す)
+		}
+
 		slog.Info("[persistent] turn starting",
 			"turn", turn+1,
 			"max_turns", maxTurns,
@@ -215,6 +231,9 @@ func runPersistentTask(
 		// 誤動作する。stoppedCtx は Err() が non-nil だが Done() は閉じていないため、query を呼ぶべき。
 		select {
 		case <-ctx.Done():
+			if cfg != nil {
+				releaseDetaches(cfg.DetachDir, claimedDetaches) // #547: 渡せなかった結果は通常の便で出し直す
+			}
 			slog.Info("[persistent] task interrupted by context cancellation",
 				"task_uuid", taskUUID, "turn", turn+1, "err", ctx.Err())
 			return ctx.Err()
@@ -293,6 +312,15 @@ func runPersistentTask(
 				// UUID が一致しない場合は警告
 				slog.Warn("[persistent] completion marker UUID mismatch — ignoring",
 					"expected", taskUUID, "got", usage.CompletionMarkerUUID, "turn", turn+1)
+			}
+			// issue #547: このタスクが流した detach が走行中なら、再プロンプトせず終わるのを待つ。
+			// 待つ間はターンを使わず、時間予算も止める。結果は次のターンの prompt に載せる。
+			claimedDetaches, detachFollowup = nil, ""
+			if cfg != nil && cfg.DetachDir != "" && turn+1 < maxTurns {
+				got, waited := settleDetaches(ctx, cfg.DetachDir, msg.Sender, msg.ID)
+				deadline = deadline.Add(waited)
+				claimedDetaches = got
+				detachFollowup = detachResultsPrompt(got, cfg.DetachDir, time.Now())
 			}
 		} else {
 			// 完了マーカー機能が無効の場合は、query が成功したら終了する。
