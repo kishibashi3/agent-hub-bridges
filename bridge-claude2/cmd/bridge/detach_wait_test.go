@@ -79,7 +79,7 @@ func TestDetach_DuplicateRunning_NotStartedAgain(t *testing.T) {
 	if err := os.WriteFile(gate, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	waitAllDetachesDone(t, dir) // TempDir の後始末と見届け役の書き込みが競合しないように (#556)
 }
 
 // (a)(b) 待つ間は claude を呼ばず、終わったら結果を渡す。
