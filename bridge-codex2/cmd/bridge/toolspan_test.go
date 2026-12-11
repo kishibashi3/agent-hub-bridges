@@ -10,6 +10,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // codex CLI 0.172.0 の実出力の形 (長い欄は省略)。
@@ -31,7 +33,7 @@ const sampleTurn = `{"type":"thread.started","thread_id":"t1"}
 `
 
 func TestReadOutputToolsAndUsage(t *testing.T) {
-	r := &codexRunner{cfg: &config{ContextStage: contextStageNone}}
+	r := &codexRunner{cfg: &config{ContextStage: bridge.ContextStageNone}}
 	u := r.readOutput(context.Background(), strings.NewReader(sampleTurn), nil)
 	r.applyTurnUsage(&u, false)
 	if !u.UsageKnown || u.InputTokens != 200 || u.CacheReadInputTokens != 800 || u.OutputTokens != 50 {
@@ -130,7 +132,7 @@ func TestCommandSanitized(t *testing.T) {
 
 func TestApplyTurnUsageResume(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config{ContextStage: contextStageLast, CodexHomeDir: dir}
+	cfg := &config{ContextStage: bridge.ContextStageLast, CodexHomeDir: dir}
 	turn := func(thread string, in, cached, out int, resumed bool) queryUsage {
 		// 毎回新しい runner (= bridge 再起動をまたいでも引ける)
 		r := &codexRunner{cfg: cfg}
