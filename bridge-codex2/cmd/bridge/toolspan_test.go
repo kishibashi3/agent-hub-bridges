@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge/otel"
 )
 
 // codex CLI 0.172.0 の実出力の形 (長い欄は省略)。
@@ -42,11 +43,11 @@ func TestReadOutputToolsAndUsage(t *testing.T) {
 
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
-	prev := globalTracer
-	globalTracer = tp.Tracer("test")
-	defer func() { globalTracer = prev }()
+	prev := turnObserver
+	turnObserver = otel.NewWithTracerProvider(tp, codexOtelConfig("@test", ""))
+	defer func() { turnObserver = prev }()
 	const id = "d4a8211b-dcae-4fac-a5cf-3fd154104dc9"
-	emitSpan(id, "", u)
+	emitSpan(id, u)
 
 	spans := rec.Ended()
 	root := spans[len(spans)-1]
@@ -87,7 +88,7 @@ func TestReadOutputToolsAndUsage(t *testing.T) {
 	}
 
 	// 値が分からない便は usage 属性を付けない
-	emitSpan(id, "", queryUsage{})
+	emitSpan(id, queryUsage{})
 	spans = rec.Ended()
 	if _, ok := attrMap(spans[len(spans)-1].Attributes())["gen_ai.usage.input_tokens"]; ok {
 		t.Error("unknown usage must not be reported")

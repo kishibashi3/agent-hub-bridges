@@ -456,7 +456,7 @@ func runPromptReport(
 	// issue #397: detach で切り離した処理の便を、この依頼主に返すため
 	ctx = withInbound(ctx, msg.Sender, msg.ID)
 	usage, err := runner.query(ctx, prompt, msg.Sender, tracker)
-	emitSpan(msg.ID, cfg.Model, usage)
+	emitSpan(msg.ID, usage)
 	// issue #336 #4: 内側 codex が先回りで返信した他の inbound を記録する (query の成否に関わらず、
 	// 成功を確認できた送信は hub に届いている)
 	recordInnerReplied(runner, msg.ID, usage.RepliedCausedBy)

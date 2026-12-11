@@ -653,7 +653,7 @@ func main() {
 	defer stop()
 
 	// issue #267 相当: telemetry 初期化 (AGENT_HUB_TELEMETRY_URL 未設定なら no-op)
-	initTelemetry("@" + cfg.User)
+	initTelemetry("@"+cfg.User, cfg.Model)
 	defer shutdownTelemetry()
 
 	// worker を起動 (内部で reconnect loop を回す)
