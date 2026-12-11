@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 const (
@@ -55,13 +57,9 @@ var secretValuePattern = regexp.MustCompile(`(?i)` + strings.Join([]string{
 
 // toolUseRecord は完了した tool item 1 件分の記録。
 // 入力は観測した時点で sanitize し、生の値は持たない。
-type toolUseRecord struct {
-	Name    string
-	Args    map[string]string
-	Start   time.Time // item.started を読んだ時刻 (無ければ End と同じ)
-	End     time.Time // item.completed を読んだ時刻
-	IsError bool
-}
+// 形は SDK の bridge.ToolUse (Start は item.started を読んだ時刻で、無ければ End と同じ。
+// End は item.completed を読んだ時刻)。
+type toolUseRecord = bridge.ToolUse
 
 // toolTracker は item.started と item.completed を item id で突き合わせる。
 // item.completed が出なかった item は記録しない (bridge-claude2 の tool_result 無しと同じ)。

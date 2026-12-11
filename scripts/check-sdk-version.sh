@@ -12,47 +12,65 @@
 set -euo pipefail
 
 SDK=github.com/kishibashi3/agent-hub-sdk/go
+# SDK の otel 実装は別 module・別の tag の系列 (go/bridge/otel/vX.Y.Z)。SDK の go module と同じ
+# 検査 (replace が無い・使う module 間で版が揃う) を掛ける。ただし使う module が 0 でもよい
+# (agent-hub-sdk#99、@architect の判断)。
+SDK_OTEL=github.com/kishibashi3/agent-hub-sdk/go/bridge/otel
 
 # git ls-files は cwd 配下しか列挙しないので、repo root から走査する (issue #365)。
 cd "$(git rev-parse --show-toplevel)"
 
-declare -A versions=()
-replaced=()
-while IFS= read -r gomod; do
-  dir=$(dirname "$gomod")
-  json=$(cd "$dir" && go mod edit -json)
-  v=$(jq -r --arg p "$SDK" '.Require[]? | select(.Path == $p) | .Version' <<<"$json")
-  if [ -n "$v" ]; then
-    versions[$dir]=$v
+# check_series <module path> <required: 1 なら 1 module も使っていないと落とす>
+check_series() {
+  local SDK=$1 required=$2
+  local -A versions=()
+  local replaced=()
+  local gomod dir json v r line
+  while IFS= read -r gomod; do
+    dir=$(dirname "$gomod")
+    json=$(cd "$dir" && go mod edit -json)
+    v=$(jq -r --arg p "$SDK" '.Require[]? | select(.Path == $p) | .Version' <<<"$json")
+    if [ -n "$v" ]; then
+      versions[$dir]=$v
+    fi
+    r=$(jq -r --arg p "$SDK" '.Replace[]? | select(.Old.Path == $p) | "\(.Old.Path)\(if .Old.Version then "@" + .Old.Version else "" end) => \(.New.Path)\(if .New.Version then " " + .New.Version else "" end)"' <<<"$json")
+    if [ -n "$r" ]; then
+      while IFS= read -r line; do
+        replaced+=("$dir: replace $line")
+      done <<<"$r"
+    fi
+  done < <(git ls-files '*go.mod' | grep -E '(^|/)go\.mod$')
+
+  if [ ${#replaced[@]} -gt 0 ]; then
+    for line in "${replaced[@]}"; do
+      echo "::error::$line"
+    done
+    echo "::error::$SDK を replace している go.mod がある。require の版と別の SDK で build されるので replace を外すこと"
+    return 1
   fi
-  r=$(jq -r --arg p "$SDK" '.Replace[]? | select(.Old.Path == $p) | "\(.Old.Path)\(if .Old.Version then "@" + .Old.Version else "" end) => \(.New.Path)\(if .New.Version then " " + .New.Version else "" end)"' <<<"$json")
-  if [ -n "$r" ]; then
-    while IFS= read -r line; do
-      replaced+=("$dir: replace $line")
-    done <<<"$r"
+
+  if [ ${#versions[@]} -eq 0 ]; then
+    if [ "$required" = 1 ]; then
+      echo "::error::$SDK を require している go.mod が見つからない"
+      return 1
+    fi
+    echo "$SDK: 使っている module は無い"
+    return 0
   fi
-done < <(git ls-files '*go.mod' | grep -E '(^|/)go\.mod$')
 
-if [ ${#replaced[@]} -gt 0 ]; then
-  for line in "${replaced[@]}"; do
-    echo "::error::$line"
-  done
-  echo "::error::$SDK を replace している go.mod がある。require の版と別の SDK で build されるので replace を外すこと"
-  exit 1
-fi
+  echo "== $SDK"
+  while IFS= read -r dir; do
+    echo "$dir: ${versions[$dir]}"
+  done < <(printf '%s\n' "${!versions[@]}" | sort)
 
-if [ ${#versions[@]} -eq 0 ]; then
-  echo "::error::$SDK を require している go.mod が見つからない"
-  exit 1
-fi
+  local uniq_count
+  uniq_count=$(printf '%s\n' "${versions[@]}" | sort -u | wc -l)
+  if [ "$uniq_count" -ne 1 ]; then
+    echo "::error::$SDK の版が module 間で揃っていない (${uniq_count} 種類)。全 module で同じ版に go get + go mod tidy すること"
+    return 1
+  fi
+  echo "OK: ${#versions[@]} module とも同じ版"
+}
 
-while IFS= read -r dir; do
-  echo "$dir: ${versions[$dir]}"
-done < <(printf '%s\n' "${!versions[@]}" | sort)
-
-uniq_count=$(printf '%s\n' "${versions[@]}" | sort -u | wc -l)
-if [ "$uniq_count" -ne 1 ]; then
-  echo "::error::$SDK の版が module 間で揃っていない (${uniq_count} 種類)。全 module で同じ版に go get + go mod tidy すること"
-  exit 1
-fi
-echo "OK: ${#versions[@]} module とも同じ版"
+check_series "$SDK" 1
+check_series "$SDK_OTEL" 0

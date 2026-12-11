@@ -11,21 +11,11 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
-	"fmt"
 	"log/slog"
-	"os"
-	"strings"
-	"sync"
-	"time"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
-	"go.opentelemetry.io/otel/sdk/resource"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
-	"go.opentelemetry.io/otel/trace"
+	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge/otel"
 )
 
 // queryUsage は runner.query() が返す token usage + エラー情報。
@@ -63,182 +53,63 @@ func (u queryUsage) repliedTo(msgID string) bool {
 	return false
 }
 
+// turnObserver は 1 ターンの計測の口。AGENT_HUB_TELEMETRY_URL 未設定 (または initTelemetry 前) は何もしない。
+// 実装は SDK の go/bridge/otel (別 module)。span の形は bridge-claude2 (issue #267・#510) と同じ。
 var (
-	globalTracer trace.Tracer
-	globalTP     *sdktrace.TracerProvider
-	telOnce      sync.Once
+	turnObserver bridge.TurnObserver = bridge.NopTurnObserver{}
+	otelObserver *otel.Observer
 )
 
-func initTelemetry(serviceName string) {
-	telOnce.Do(func() {
-		url := os.Getenv("AGENT_HUB_TELEMETRY_URL")
-		if url == "" {
-			slog.Debug("[telemetry] AGENT_HUB_TELEMETRY_URL not set — OTLP disabled (opt-in)")
-			return
-		}
-
-		endpoint := strings.TrimRight(url, "/")
-		exp, err := otlptracehttp.New(context.Background(),
-			otlptracehttp.WithEndpointURL(endpoint+"/v1/traces"),
-		)
-		if err != nil {
-			slog.Warn("[telemetry] failed to create OTLP exporter — telemetry disabled", "err", err)
-			return
-		}
-
-		res, err := resource.New(context.Background(),
-			resource.WithAttributes(semconv.ServiceName(serviceName)),
-		)
-		if err != nil {
-			res = resource.Default()
-		}
-
-		tp := sdktrace.NewTracerProvider(
-			sdktrace.WithBatcher(exp),
-			sdktrace.WithResource(res),
-		)
-
-		globalTP = tp
-		globalTracer = tp.Tracer("bridge-codex2")
-		slog.Info("[telemetry] OTLP span emit enabled", "endpoint", endpoint, "service", serviceName)
-	})
+// codexOtelConfig は codex2 の span の設定。requestModel は cfg.Model (AGENT_HUB_MODEL、未設定なら空)。
+func codexOtelConfig(serviceName, requestModel string) otel.Config {
+	return otel.Config{
+		ServiceName:  serviceName,
+		TracerName:   "bridge-codex2",
+		SpanName:     "bridge_codex2.send_message",
+		GenAISystem:  "openai",
+		RequestModel: requestModel,
+		DefaultModel: "codex-default",
+		ErrorStatus:  "codex result error",
+	}
 }
 
-// telemetryShutdownTimeout は shutdownTelemetry が flush を待つ上限 (issue #411、#404 と同じ)。
-// span は best-effort なので、OTLP 先が応答しないときは取りこぼしても停止を優先する。
-// 期限なしだと BatchSpanProcessor の ExportTimeout (既定 30s) まで exit が遅れる。
-const telemetryShutdownTimeout = 3 * time.Second
+// initTelemetry は AGENT_HUB_TELEMETRY_URL があれば OTLP の送り先を作る (opt-in)。
+func initTelemetry(serviceName, requestModel string) {
+	if otelObserver != nil {
+		return
+	}
+	otelObserver = otel.NewFromEnv(codexOtelConfig(serviceName, requestModel))
+	turnObserver = otelObserver
+}
 
-// shutdownTelemetry は TracerProvider を停止し、バッファ内 span を flush する。
-// flush は telemetryShutdownTimeout で打ち切る (issue #411)。
+// telemetryShutdownTimeout は shutdownTelemetry が flush を待つ上限 (issue #411)。SDK の otel.ShutdownTimeout と同じ。
+const telemetryShutdownTimeout = otel.ShutdownTimeout
+
+// shutdownTelemetry は TracerProvider を止め、バッファ内 span を flush する (上限 telemetryShutdownTimeout)。
 func shutdownTelemetry() {
-	if globalTP == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
-	defer cancel()
-	if err := globalTP.Shutdown(ctx); err != nil {
-		slog.Warn("[telemetry] TracerProvider shutdown error", "err", err)
+	if otelObserver != nil {
+		otelObserver.Shutdown()
 	}
 }
 
-func emitSpan(causedByID, model string, usage queryUsage) {
-	if globalTracer == nil {
-		return
-	}
-	model = orDefault(model, "codex-default")
-	defer func() {
-		if r := recover(); r != nil {
-			slog.Warn("[telemetry] emitSpan panic (non-fatal)", "recover", r)
-		}
-	}()
-
-	traceID, err := uuidToTraceID(causedByID)
-	if err != nil {
-		slog.Warn("[telemetry] invalid causedByID for traceID", "err", err)
-		return
-	}
-	parentSpanID, err := uuidToSpanID(causedByID)
-	if err != nil {
-		slog.Warn("[telemetry] invalid causedByID for spanID", "err", err)
-		return
-	}
-
-	parentCtx := trace.NewSpanContext(trace.SpanContextConfig{
-		TraceID:    traceID,
-		SpanID:     parentSpanID,
-		TraceFlags: trace.FlagsSampled,
-		Remote:     true,
-	})
-	ctx := trace.ContextWithRemoteSpanContext(context.Background(), parentCtx)
-
-	rootCtx, span := globalTracer.Start(ctx, "bridge_codex2.send_message")
-	defer span.End()
-
-	attrs := []attribute.KeyValue{
-		attribute.String("message.id", causedByID),
-		attribute.String("gen_ai.system", "openai"),
-		attribute.String("gen_ai.request.model", model),
-	}
-	if usage.UsageKnown {
-		attrs = append(attrs,
-			attribute.Int("gen_ai.usage.input_tokens", usage.InputTokens),
-			attribute.Int("gen_ai.usage.output_tokens", usage.OutputTokens),
-			attribute.Int("gen_ai.usage.cache_read.input_tokens", usage.CacheReadInputTokens),
-		)
-	}
-	if usage.TotalCostUSD != nil {
-		attrs = append(attrs, attribute.Float64("gen_ai.usage.cost_usd", *usage.TotalCostUSD))
-	}
-	span.SetAttributes(attrs...)
-
-	if usage.IsError {
-		span.SetStatus(codes.Error, "codex result error")
-	} else {
-		span.SetStatus(codes.Ok, "")
-	}
-
-	emitToolSpans(rootCtx, causedByID, usage.ToolUses)
-
-	slog.Debug("[telemetry] span emitted",
-		"caused_by", causedByID,
-		"model", model,
-		"usage_known", usage.UsageKnown,
-		"input_tokens", usage.InputTokens,
-		"output_tokens", usage.OutputTokens,
-		"cache_read_tokens", usage.CacheReadInputTokens,
-		"tools", len(usage.ToolUses),
-		"is_error", usage.IsError,
-	)
-}
-
-// emitToolSpans は ctx の span を親に、tool item ごとの child span を出す (issue #512)。
-// 開始・終了時刻は codex の JSONL を読んだ時点のものを指定する。
-func emitToolSpans(ctx context.Context, causedByID string, tools []toolUseRecord) {
-	for _, tu := range tools {
-		_, child := globalTracer.Start(ctx, "tool."+tu.Name, trace.WithTimestamp(tu.Start))
-		attrs := []attribute.KeyValue{
-			attribute.String("message.id", causedByID),
-			attribute.String("tool.name", tu.Name),
-			attribute.Int64("duration_ms", max(0, tu.End.Sub(tu.Start).Milliseconds())),
-		}
-		for k, v := range tu.Args {
-			attrs = append(attrs, attribute.String("tool.args."+k, v))
-		}
-		child.SetAttributes(attrs...)
-		if tu.IsError {
-			child.SetStatus(codes.Error, "tool result error")
-		} else {
-			child.SetStatus(codes.Ok, "")
-		}
-		child.End(trace.WithTimestamp(tu.End))
+// turnResult は codex2 の queryUsage を SDK の TurnResult に写す。
+func (u queryUsage) turnResult() bridge.TurnResult {
+	return bridge.TurnResult{
+		UsageKnown:           u.UsageKnown,
+		InputTokens:          u.InputTokens,
+		OutputTokens:         u.OutputTokens,
+		CacheReadInputTokens: u.CacheReadInputTokens,
+		TotalCostUSD:         u.TotalCostUSD,
+		IsError:              u.IsError,
+		SessionID:            u.ThreadID,
+		ToolUses:             u.ToolUses,
 	}
 }
 
-func uuidToTraceID(uuidStr string) (trace.TraceID, error) {
-	h := strings.ReplaceAll(uuidStr, "-", "")
-	if len(h) != 32 {
-		return trace.TraceID{}, fmt.Errorf("invalid UUID hex length (%d): %q", len(h), uuidStr)
-	}
-	b, err := hex.DecodeString(h)
-	if err != nil {
-		return trace.TraceID{}, fmt.Errorf("UUID hex decode: %w", err)
-	}
-	var id trace.TraceID
-	copy(id[:], b)
-	return id, nil
-}
-
-func uuidToSpanID(uuidStr string) (trace.SpanID, error) {
-	h := strings.ReplaceAll(uuidStr, "-", "")
-	if len(h) != 32 {
-		return trace.SpanID{}, fmt.Errorf("invalid UUID hex length (%d): %q", len(h), uuidStr)
-	}
-	b, err := hex.DecodeString(h[:16])
-	if err != nil {
-		return trace.SpanID{}, fmt.Errorf("UUID spanID hex decode: %w", err)
-	}
-	var id trace.SpanID
-	copy(id[:], b)
-	return id, nil
+// emitSpan は 1 メッセージ処理後に TurnObserver へ結果を渡す (issue #267)。span の出し方は go/bridge/otel。
+func emitSpan(causedByID string, usage queryUsage) {
+	msg := agenthub.Message{ID: causedByID}
+	ctx := turnObserver.TurnStarted(context.Background(), msg)
+	turnObserver.TurnFinished(ctx, msg, usage.turnResult(), nil)
+	slog.Debug("[telemetry] turn finished", "caused_by", causedByID, "tools", len(usage.ToolUses))
 }

@@ -1,14 +1,13 @@
 package main
 
 import (
-	"context"
 	"net"
 	"sync"
 	"testing"
 	"time"
 
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge/otel"
 )
 
 // TestShutdownTelemetryBounded は OTLP 先が accept するが応答しないとき、
@@ -41,20 +40,13 @@ func TestShutdownTelemetryBounded(t *testing.T) {
 		}
 	}()
 
-	exp, err := otlptracehttp.New(context.Background(),
-		otlptracehttp.WithEndpointURL("http://"+ln.Addr().String()+"/v1/traces"),
-		otlptracehttp.WithRetry(otlptracehttp.RetryConfig{Enabled: false}),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp))
-	_, span := tp.Tracer("test").Start(context.Background(), "pending")
-	span.End()
-
-	prev := globalTP
-	globalTP = tp
-	defer func() { globalTP = prev }()
+	// 本番と同じ経路 (AGENT_HUB_TELEMETRY_URL → initTelemetry) で、応答しない送り先を指す。
+	t.Setenv(otel.TelemetryURLEnv, "http://"+ln.Addr().String())
+	prevObs, prevTurn := otelObserver, turnObserver
+	otelObserver, turnObserver = nil, bridge.NopTurnObserver{}
+	defer func() { otelObserver, turnObserver = prevObs, prevTurn }()
+	initTelemetry("@test", "")
+	emitSpan("d4a8211b-dcae-4fac-a5cf-3fd154104dc9", queryUsage{})
 
 	start := time.Now()
 	shutdownTelemetry()
