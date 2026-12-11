@@ -11,6 +11,7 @@ import (
 	"time"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // ──────────────────────────────────────────────────────────────────────── //
@@ -51,8 +52,8 @@ type c1Env struct {
 func newC1Env(t *testing.T, timeout time.Duration, tail string, inbox ...string) *c1Env {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv(cursorFileEnv, filepath.Join(dir, "cursor.json"))
-	t.Setenv(journalDirEnv, filepath.Join(dir, "journals"))
+	t.Setenv(bridge.CursorFileEnv, filepath.Join(dir, "cursor.json"))
+	t.Setenv(bridge.JournalDirEnv, filepath.Join(dir, "journals"))
 	logPath := filepath.Join(dir, "dispatched.log")
 	hub := newMockHub(t, inbox...)
 	return &c1Env{
@@ -82,8 +83,8 @@ func (e *c1Env) run(t *testing.T, until func() bool) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _, _ = runHubSession(ctx, e.cfg, newCodexRunner(e.cfg), cursorPos{},
-			&activityTracker{}, &messageGapTracker{}, newJournal(e.cfg.stateKey()))
+		_, _, _ = runHubSession(ctx, e.cfg, newCodexRunner(e.cfg), bridge.CursorPos{},
+			&activityTracker{}, &messageGapTracker{}, bridge.NewJournal(bridge.StateKey(e.cfg.Tenant, e.cfg.User)))
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for !until() && time.Now().Before(deadline) {

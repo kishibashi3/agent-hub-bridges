@@ -23,6 +23,7 @@ import (
 	"time"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 const (
@@ -103,7 +104,7 @@ func shouldFallbackToStage2(entry sessionEntry) bool {
 // caused_by が空なら便 ID 自身が root。
 // caused_by が空でなければ get_thread で root を取得。
 // get_thread が error を返したら error を返す (呼び出し側で段 2 に fall back)。
-func getRootID(ctx context.Context, f threadFetcher, msg agenthub.Message) (string, error) {
+func getRootID(ctx context.Context, f bridge.ThreadFetcher, msg agenthub.Message) (string, error) {
 	if msg.CausedBy == "" {
 		return msg.ID, nil
 	}
@@ -133,12 +134,12 @@ const (
 
 // rootSessionResult は resolveRootSession の結果。
 type rootSessionResult struct {
-	RootID     string
-	SessionID  string // resume する session ID。空なら新規セッション
-	Outcome    rootSessionOutcome
-	Reason     string // fallback / gap の理由
-	Tokens     int    // 現在の累積 token
-	GapMsgID   string // gap がある場合、完了しなかった便 ID
+	RootID    string
+	SessionID string // resume する session ID。空なら新規セッション
+	Outcome   rootSessionOutcome
+	Reason    string // fallback / gap の理由
+	Tokens    int    // 現在の累積 token
+	GapMsgID  string // gap がある場合、完了しなかった便 ID
 }
 
 // resolveRootSession は段 3 の root session 処理を行う。
@@ -147,12 +148,12 @@ type rootSessionResult struct {
 // - ガード条件を確認
 // - gap 検出
 // 結果を固定キーで 1 行ログに出して返す。
-func resolveRootSession(ctx context.Context, f threadFetcher, msg agenthub.Message, store *rootSessionStore) rootSessionResult {
+func resolveRootSession(ctx context.Context, f bridge.ThreadFetcher, msg agenthub.Message, store *rootSessionStore) rootSessionResult {
 	rootID, err := getRootID(ctx, f, msg)
 	if err != nil {
 		res := rootSessionResult{
 			Outcome: rootOutcomeFallbackStage2,
-			Reason:  fmt.Sprintf("get_thread failed: %s", truncate(err.Error(), 300)),
+			Reason:  fmt.Sprintf("get_thread failed: %s", bridge.Truncate(err.Error(), 300)),
 		}
 		logRootSession(msg, res)
 		return res

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // 起こした便の ID (wake 文面の「起動元の便: ID `x`」) を logPath に追記する fake codex。
@@ -40,8 +41,8 @@ func TestRunHubSession_PullSkipsMessageTakenBySeat(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			t.Setenv(cursorFileEnv, filepath.Join(dir, "cursor.json"))
-			t.Setenv(journalDirEnv, filepath.Join(dir, "journals"))
+			t.Setenv(bridge.CursorFileEnv, filepath.Join(dir, "cursor.json"))
+			t.Setenv(bridge.JournalDirEnv, filepath.Join(dir, "journals"))
 			logPath := filepath.Join(dir, "dispatched.log")
 
 			batch := inboxJSON(t, msgAt("m1", ts), msgAt("m2", ts), msgAt("m3", ts))
@@ -58,7 +59,7 @@ func TestRunHubSession_PullSkipsMessageTakenBySeat(t *testing.T) {
 				PollInterval:      time.Hour,
 				SubprocessTimeout: 10 * time.Second,
 				ScannerBufferSize: 64 * 1024,
-				Delivery:          deliveryPull,
+				Delivery:          bridge.DeliveryPull,
 			}
 
 			ctx, cancel := context.WithCancel(context.Background())
@@ -66,8 +67,8 @@ func TestRunHubSession_PullSkipsMessageTakenBySeat(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), cursorPos{},
-					&activityTracker{}, &messageGapTracker{}, newJournal(cfg.stateKey()))
+				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), bridge.CursorPos{},
+					&activityTracker{}, &messageGapTracker{}, bridge.NewJournal(bridge.StateKey(cfg.Tenant, cfg.User)))
 			}()
 			deadline := time.Now().Add(5 * time.Second)
 			for len(readDispatched(t, logPath)) < tc.cancelAfter && time.Now().Before(deadline) {
@@ -100,16 +101,16 @@ func TestClaimForWake_PushIgnoresNewlyMarked(t *testing.T) {
 	if err := client.Initialize(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	cfg.Delivery = deliveryPush
-	if !claimForWake(context.Background(), client, cfg, msgAt("m1", ""), "test") {
+	cfg.Delivery = bridge.DeliveryPush
+	if !bridge.ClaimForWake(context.Background(), client, cfg.Delivery == bridge.DeliveryPull, msgAt("m1", ""), "test") {
 		t.Error("push must wake regardless of newly_marked")
 	}
-	cfg.Delivery = deliveryPull
-	if claimForWake(context.Background(), client, cfg, msgAt("m1", ""), "test") {
+	cfg.Delivery = bridge.DeliveryPull
+	if bridge.ClaimForWake(context.Background(), client, cfg.Delivery == bridge.DeliveryPull, msgAt("m1", ""), "test") {
 		t.Error("pull must not wake when newly_marked=false")
 	}
 	hub.srv.Close()
-	if !claimForWake(context.Background(), client, cfg, msgAt("m2", ""), "test") {
+	if !bridge.ClaimForWake(context.Background(), client, cfg.Delivery == bridge.DeliveryPull, msgAt("m2", ""), "test") {
 		t.Error("pull claim error must wake (do not drop the message)")
 	}
 }

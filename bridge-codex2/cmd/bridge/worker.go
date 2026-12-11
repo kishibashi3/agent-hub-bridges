@@ -39,14 +39,15 @@ import (
 	"time"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // runWorker はブリッジの outer loop。
 // cursor / journal / tracker / gap_tracker を outer loop をまたいで共有する。
 // codexRunner は hasSession 状態を持つため reconnect をまたいで単一インスタンスを共有する。
 func runWorker(ctx context.Context, cfg *config) {
-	cursor := loadCursor(cfg.stateKey())
-	journal := newJournal(cfg.stateKey())
+	cursor := bridge.LoadCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User))
+	journal := bridge.NewJournal(bridge.StateKey(cfg.Tenant, cfg.User))
 	tracker := &activityTracker{}
 	gapTracker := &messageGapTracker{}
 	runner := newCodexRunner(cfg)
@@ -111,11 +112,11 @@ func runHubSession(
 	ctx context.Context,
 	cfg *config,
 	runner *codexRunner,
-	cursor cursorPos,
+	cursor bridge.CursorPos,
 	tracker *activityTracker,
 	gapTracker *messageGapTracker,
-	journal *Journal,
-) (cursorPos, bool, error) {
+	journal *bridge.Journal,
+) (bridge.CursorPos, bool, error) {
 	client, err := agenthub.New(
 		cfg.AgentHubURL, cfg.GitHubPAT, cfg.User, cfg.Tenant,
 		agenthub.WithClientName("bridge-codex2"),
@@ -213,7 +214,7 @@ func runHubSession(
 
 			gapTracker.onMessageReceived(msg.ID)
 
-			if cursor.seen(msg) {
+			if cursor.Seen(msg) {
 				slog.Info("runHubSession: skipping already-seen message",
 					"msg_id", msg.ID, "ts", msg.Timestamp, "cursor", cursor.TS)
 				// best-effort: 失敗は致命的でなく、次回 polling で再試行される
@@ -230,9 +231,9 @@ func runHubSession(
 			}
 
 			// issue #176: MarkAsRead を handleOne 前に呼ぶ。pull では席が先に既読にした便は起こさない (#562)
-			if !claimForWake(ctx, client, cfg, msg, "runHubSession") {
-				cursor = cursor.advance(msg)
-				saveCursor(cfg.stateKey(), cursor)
+			if !bridge.ClaimForWake(ctx, client, cfg.Delivery == bridge.DeliveryPull, msg, "runHubSession") {
+				cursor = cursor.Advance(msg)
+				bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 				continue
 			}
 
@@ -244,8 +245,8 @@ func runHubSession(
 				logShutdownInFlight("runHubSession", msg, handleErr)
 			}
 
-			cursor = cursor.advance(msg)
-			saveCursor(cfg.stateKey(), cursor)
+			cursor = cursor.Advance(msg)
+			bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 		}
 
 		// push を受信すれば即時ループ、なければ PollInterval 待機 (issue #198)
@@ -280,11 +281,11 @@ func startupCatchup(
 	cfg *config,
 	client *agenthub.Client,
 	runner *codexRunner,
-	cursor cursorPos,
+	cursor bridge.CursorPos,
 	tracker *activityTracker,
 	gapTracker *messageGapTracker,
-	journal *Journal,
-) (cursorPos, error) {
+	journal *bridge.Journal,
+) (bridge.CursorPos, error) {
 	msgs, err := client.GetMessages(ctx)
 	if err != nil {
 		slog.Warn("[startup-catchup] get_messages failed; skipping", "err", err)
@@ -329,7 +330,7 @@ func startupCatchup(
 			continue
 		}
 
-		if cursor.seen(msg) {
+		if cursor.Seen(msg) {
 			slog.Info("[startup-catchup] skipping seen message",
 				"msg_id", msg.ID, "ts", msg.Timestamp, "cursor", cursor.TS)
 			// best-effort: 失敗は致命的でなく、次回 polling で再試行される
@@ -347,9 +348,9 @@ func startupCatchup(
 
 		gapTracker.onMessageReceived(msg.ID)
 
-		if !claimForWake(ctx, client, cfg, msg, "[startup-catchup]") {
-			cursor = cursor.advance(msg)
-			saveCursor(cfg.stateKey(), cursor)
+		if !bridge.ClaimForWake(ctx, client, cfg.Delivery == bridge.DeliveryPull, msg, "[startup-catchup]") {
+			cursor = cursor.Advance(msg)
+			bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 			continue
 		}
 
@@ -361,8 +362,8 @@ func startupCatchup(
 			logShutdownInFlight("[startup-catchup]", msg, handleErr)
 		}
 
-		cursor = cursor.advance(msg)
-		saveCursor(cfg.stateKey(), cursor)
+		cursor = cursor.Advance(msg)
+		bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 	}
 
 	return cursor, nil
@@ -385,7 +386,7 @@ func handleOne(
 	msg agenthub.Message,
 	cfg *config,
 	tracker *activityTracker,
-	journal *Journal,
+	journal *bridge.Journal,
 ) error {
 	if _, err := os.Stat(cfg.Workdir); err != nil {
 		slog.Error("handleOne: workdir gone",
@@ -396,11 +397,11 @@ func handleOne(
 	}
 
 	slog.Info("← message",
-		"msg_id", msg.ID, "from", msg.Sender, "body_preview", truncate(msg.Body, 120))
+		"msg_id", msg.ID, "from", msg.Sender, "body_preview", bridge.Truncate(msg.Body, 120))
 
 	// issue #341: 段 3 なら root を取得して runner.currentRootResult を設定。
 	// fall back 条件に引っかかった場合は段 2 と同じ動作 (文脈を添えるが resume しない)。
-	if cfg.ContextStage == contextStageRoot {
+	if cfg.ContextStage == bridge.ContextStageRoot {
 		result := resolveRootSession(ctx, client, msg, runner.rootStore)
 		runner.currentRootResult = &result
 		// fall back 時は runner.currentRootResult を nil にして、buildArgs() が新規セッションを選ぶようにする
@@ -410,16 +411,16 @@ func handleOne(
 	}
 
 	// issue #340: 段 2 なら同じ鎖の前の便を hub から引いて添える。失敗したら添えずに処理する
-	// (添えた / 添えなかったは fetchThreadContext が固定キーで 1 行ログに出す)。
+	// (添えた / 添えなかったは bridge.FetchThreadContext が固定キーで 1 行ログに出す)。
 	// 段 3 でも、文脈を添える。
 	// issue #562: pull では本文も文脈も載せない (席が get_thread / get_messages で引く)。
 	var prompt string
-	if cfg.Delivery == deliveryPull {
+	if cfg.Delivery == bridge.DeliveryPull {
 		prompt = formatWakePrompt("@"+cfg.User, msg, cfg.GitHubFooter, time.Now())
 	} else {
 		var threadCtx string
-		if cfg.ContextStage == contextStageThread || cfg.ContextStage == contextStageRoot {
-			threadCtx = fetchThreadContext(ctx, client, msg, cfg.ThreadContext).Text
+		if cfg.ContextStage == bridge.ContextStageThread || cfg.ContextStage == bridge.ContextStageRoot {
+			threadCtx = bridge.FetchThreadContext(ctx, client, msg, cfg.ThreadContext).Text
 		}
 		prompt = formatPrompt("@"+cfg.User, msg, cfg.GitHubFooter, threadCtx, time.Now())
 	}
@@ -427,7 +428,7 @@ func handleOne(
 
 	// issue #341: 段 3 なら query() の後に対応表を更新する。
 	// runPromptReport() の中で query() が呼ばれて runner.lastUsage が設定されるので、それを使う。
-	if cfg.ContextStage == contextStageRoot && runner.currentRootResult != nil && runner.rootStore != nil {
+	if cfg.ContextStage == bridge.ContextStageRoot && runner.currentRootResult != nil && runner.rootStore != nil {
 		updateRootSessionAfterQuery(runner, msg)
 	}
 
@@ -448,7 +449,7 @@ func runPromptReport(
 	prompt string,
 	cfg *config,
 	tracker *activityTracker,
-	journal *Journal,
+	journal *bridge.Journal,
 	onInterrupt func(),
 	forDetach bool,
 ) (interrupted bool, err error) {
@@ -504,7 +505,7 @@ func sendAutoErrorReply(
 	ctx context.Context,
 	client *agenthub.Client,
 	runner *codexRunner,
-	journal *Journal,
+	journal *bridge.Journal,
 	msg agenthub.Message,
 	detail string,
 ) {
@@ -549,11 +550,11 @@ func recordInnerReplied(runner *codexRunner, currentID string, ids []string) {
 func journalledSend(
 	ctx context.Context,
 	client *agenthub.Client,
-	journal *Journal,
+	journal *bridge.Journal,
 	to, message, causedBy string,
 ) error {
-	entry := journal.makeEntry(to, message, causedBy)
-	if !journal.write(entry) {
+	entry := journal.MakeEntry(to, message, causedBy)
+	if !journal.Write(entry) {
 		return fmt.Errorf("journal write failed for entry %s (to=%s); send aborted", entry.ID, to)
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -563,13 +564,13 @@ func journalledSend(
 			"entry_id", entry.ID, "to", to, "err", err)
 		return err
 	}
-	journal.delete(entry.ID)
+	journal.Delete(entry.ID)
 	return nil
 }
 
 // replayJournal は起動時に pending journal entries を replay する。
-func replayJournal(ctx context.Context, client *agenthub.Client, journal *Journal) {
-	entries := journal.loadAll()
+func replayJournal(ctx context.Context, client *agenthub.Client, journal *bridge.Journal) {
+	entries := journal.LoadAll()
 	if len(entries) == 0 {
 		return
 	}
@@ -585,7 +586,7 @@ func replayJournal(ctx context.Context, client *agenthub.Client, journal *Journa
 				"id", entry.ID, "to", entry.To, "err", err)
 			continue
 		}
-		journal.delete(entry.ID)
+		journal.Delete(entry.ID)
 		slog.Info("replayJournal: entry replayed successfully", "id", entry.ID)
 	}
 }
@@ -603,9 +604,9 @@ func runGracefulDrain(
 	client *agenthub.Client,
 	runner *codexRunner,
 	cfg *config,
-	cursor cursorPos,
+	cursor bridge.CursorPos,
 	tracker *activityTracker,
-	journal *Journal,
+	journal *bridge.Journal,
 	selfHandle string,
 ) {
 	drainTimeout := cfg.SubprocessTimeout + time.Minute
@@ -632,7 +633,7 @@ func runGracefulDrain(
 			_ = client.MarkAsRead(drainCtx, m.ID)
 			continue
 		}
-		if cursor.seen(m) {
+		if cursor.Seen(m) {
 			// best-effort: 失敗は致命的でなく、次回 polling で再試行される
 			_ = client.MarkAsRead(drainCtx, m.ID)
 			continue
@@ -658,25 +659,25 @@ func runGracefulDrain(
 
 	slog.Info("[drain] processing pending messages", "count", len(pending))
 	for _, msg := range pending {
-		if !claimForWake(drainCtx, client, cfg, msg, "[drain]") {
-			cursor = cursor.advance(msg)
-			saveCursor(cfg.stateKey(), cursor)
+		if !bridge.ClaimForWake(drainCtx, client, cfg.Delivery == bridge.DeliveryPull, msg, "[drain]") {
+			cursor = cursor.Advance(msg)
+			bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 			continue
 		}
 		if err := handleOne(drainCtx, client, runner, msg, cfg, tracker, journal); err != nil {
 			slog.Error("[drain] handleOne error", "msg_id", msg.ID, "err", err)
 		}
-		cursor = cursor.advance(msg)
-		saveCursor(cfg.stateKey(), cursor)
+		cursor = cursor.Advance(msg)
+		bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 	}
 	slog.Info("[drain] graceful drain completed")
 }
 
 // updateRootSessionAfterQuery は段 3 (issue #341) で query() の後に対応表を更新する。
-// - session ID を記録 (新規セッションの場合、codex は session ID を出力するが、現状取得していない。
-//   TODO: readOutput() で session ID を抽出する処理を追加する)
-// - 累積 token を加算
-// - LastCompletedMsg を更新 (正常完了の場合のみ)
+//   - session ID を記録 (新規セッションの場合、codex は session ID を出力するが、現状取得していない。
+//     TODO: readOutput() で session ID を抽出する処理を追加する)
+//   - 累積 token を加算
+//   - LastCompletedMsg を更新 (正常完了の場合のみ)
 func updateRootSessionAfterQuery(runner *codexRunner, msg agenthub.Message) {
 	if runner.currentRootResult == nil || runner.rootStore == nil {
 		return

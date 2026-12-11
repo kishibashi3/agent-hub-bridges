@@ -31,6 +31,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 const sessionMarkerFile = ".bridge_has_session"
@@ -129,7 +131,7 @@ func newCodexRunner(cfg *config) *codexRunner {
 	}
 
 	// 段 3: rootSessionStore を読み込む
-	if cfg.ContextStage == contextStageRoot {
+	if cfg.ContextStage == bridge.ContextStageRoot {
 		r.rootStore = loadRootSessionStore(cfg.CodexHomeDir)
 		return r
 	}
@@ -166,15 +168,15 @@ func (r *codexRunner) query(ctx context.Context, prompt, _ string, tracker *acti
 	cmd := exec.CommandContext(queryCtx, r.cfg.CodexCLI, args...)
 	cmd.Dir = r.cfg.Workdir
 	cmd.Stderr = os.Stderr
-	// issue #377: 便ごとの印。engine が終わった後、これを持って残っているものを reapLeftovers が探す。
+	// issue #377: 便ごとの印。engine が終わった後、これを持って残っているものを bridge.ReapLeftovers が探す。
 	// 親環境の同名の値は消してから付ける。
-	runID := newEngineRunID(r.cfg.User)
-	cmd.Env = append(envWithout(r.buildEnv(), engineRunEnv), engineRunEnvEntry(runID))
+	runID := bridge.NewEngineRunID(r.cfg.User)
+	cmd.Env = append(bridge.EnvWithout(r.buildEnv(), bridge.EngineRunEnv), bridge.EngineRunEnvEntry(runID))
 	// issue #397: ターンを越える処理を detach で切り離せるよう、置き場と依頼を渡す
 	cmd.Env = append(cmd.Env, r.detachEnv(ctx)...)
 	// issue #336 #1: 上限到達・停止で kill するときは wrapper だけでなく子孫ごと止める (proctree.go)
-	cmd.SysProcAttr = newProcessGroupAttr()
-	cmd.Cancel = func() error { return killProcessTree(cmd.Process.Pid) }
+	cmd.SysProcAttr = bridge.NewProcessGroupAttr()
+	cmd.Cancel = func() error { return bridge.KillProcessTree(cmd.Process.Pid) }
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
@@ -185,12 +187,12 @@ func (r *codexRunner) query(ctx context.Context, prompt, _ string, tracker *acti
 		stdinPipe.Close()
 		return queryUsage{IsError: true}, fmt.Errorf("runner: stdout pipe: %w", err)
 	}
-	if err := startProcess(cmd); err != nil {
+	if err := bridge.StartProcess(cmd); err != nil {
 		stdinPipe.Close()
 		return queryUsage{IsError: true}, fmt.Errorf("runner: start codex subprocess: %w", err)
 	}
 	// issue #377: ここから後のどの return も cmd.Wait() の後なので、engine が終わってから回収する
-	defer reapLeftovers(runID, r.cfg.ReapLeftovers)
+	defer bridge.ReapLeftovers(runID, r.cfg.ReapLeftovers)
 
 	pid := cmd.Process.Pid
 	mode := "new-session"
@@ -233,7 +235,7 @@ func (r *codexRunner) query(ctx context.Context, prompt, _ string, tracker *acti
 	slog.Info("runner: codex subprocess finished", "pid", pid)
 
 	// 成功: 次回から resume を使えるようにする (段 last のみ)
-	if r.cfg.ContextStage == contextStageLast {
+	if r.cfg.ContextStage == bridge.ContextStageLast {
 		r.markSessionExists()
 	}
 
@@ -242,7 +244,7 @@ func (r *codexRunner) query(ctx context.Context, prompt, _ string, tracker *acti
 
 // continuesSession は codex のセッションを便をまたいで継続する段 (last / root) かを返す。
 func (r *codexRunner) continuesSession() bool {
-	return r.cfg.ContextStage == contextStageLast || r.cfg.ContextStage == contextStageRoot
+	return r.cfg.ContextStage == bridge.ContextStageLast || r.cfg.ContextStage == bridge.ContextStageRoot
 }
 
 // buildArgs は段と session 状態に応じて codex CLI 引数を組み立てる。
@@ -251,11 +253,11 @@ func (r *codexRunner) continuesSession() bool {
 // - それ以外: 新規セッション (exec)
 func (r *codexRunner) buildArgs() []string {
 	// 段 3: rootStore から SessionID を取得
-	if r.cfg.ContextStage == contextStageRoot && r.currentRootResult != nil && r.currentRootResult.SessionID != "" {
+	if r.cfg.ContextStage == bridge.ContextStageRoot && r.currentRootResult != nil && r.currentRootResult.SessionID != "" {
 		return r.buildResumeArgsForRoot(r.currentRootResult.SessionID)
 	}
 	// 段 last: hasSession があれば --last で resume
-	if r.cfg.ContextStage == contextStageLast && r.hasSession {
+	if r.cfg.ContextStage == bridge.ContextStageLast && r.hasSession {
 		return r.buildResumeArgs()
 	}
 	return r.buildExecArgs()
@@ -389,7 +391,7 @@ func (r *codexRunner) readOutput(ctx context.Context, stdout io.Reader, tracker 
 
 		var ev codexEvent
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
-			slog.Debug("runner: codex JSONL parse skip", "line", truncate(line, 120))
+			slog.Debug("runner: codex JSONL parse skip", "line", bridge.Truncate(line, 120))
 			continue
 		}
 

@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // TestRunHubSession_ShutdownLeavesRestUnread は、バッチの 1 便目を処理中に停止したとき、
@@ -33,8 +35,8 @@ func TestRunHubSession_ShutdownLeavesRestUnread(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			t.Setenv(cursorFileEnv, filepath.Join(dir, "cursor.json"))
-			t.Setenv(journalDirEnv, filepath.Join(dir, "journals"))
+			t.Setenv(bridge.CursorFileEnv, filepath.Join(dir, "cursor.json"))
+			t.Setenv(bridge.JournalDirEnv, filepath.Join(dir, "journals"))
 			logPath := filepath.Join(dir, "dispatched.log")
 
 			// 本文を記録し、m1 だけは停止されるまで返さない codex
@@ -67,8 +69,8 @@ func TestRunHubSession_ShutdownLeavesRestUnread(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), cursorPos{},
-					&activityTracker{}, &messageGapTracker{}, newJournal(cfg.stateKey()))
+				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), bridge.CursorPos{},
+					&activityTracker{}, &messageGapTracker{}, bridge.NewJournal(bridge.StateKey(cfg.Tenant, cfg.User)))
 			}()
 
 			deadline := time.Now().Add(5 * time.Second)
@@ -86,8 +88,8 @@ func TestRunHubSession_ShutdownLeavesRestUnread(t *testing.T) {
 			if got, want := readDispatched(t, logPath), []string{"m1", "m2", "m3"}; !reflect.DeepEqual(got, want) {
 				t.Errorf("dispatched = %v, want %v (m2, m3 must be processed by drain, not dropped)", got, want)
 			}
-			want := cursorPos{TS: "2026-09-16T09:00:03.000Z", IDs: []string{"m3"}}
-			if saved := loadCursor(cfg.User); !reflect.DeepEqual(saved, want) {
+			want := bridge.CursorPos{TS: "2026-09-16T09:00:03.000Z", IDs: []string{"m3"}}
+			if saved := bridge.LoadCursor(cursorFileTemplate, cfg.User); !reflect.DeepEqual(saved, want) {
 				t.Errorf("saved cursor = %+v, want %+v", saved, want)
 			}
 			// 送り主への返信は m1 の中断通知 1 通だけ (m2・m3 に偽エラー・中断通知を出さない)

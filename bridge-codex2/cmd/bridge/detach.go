@@ -53,6 +53,7 @@ import (
 	"time"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // codex に渡す env の名前 (bridge-claude2 と同じ名前、issue #397)。
@@ -209,7 +210,7 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 	// 別セッションにして codex のプロセスグループ・ツールのシェルの片付けから外す。
 	sup.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// issue #377: 便ごとの印を外す。ターンを越える処理の正規の経路なので、便の終わりに止めさせない。
-	sup.Env = envWithout(os.Environ(), engineRunEnv)
+	sup.Env = bridge.EnvWithout(os.Environ(), bridge.EngineRunEnv)
 	// issue #502: 見届け役が別の unit に移った結果を受け取る pipe。
 	readyR, readyW, err := os.Pipe()
 	if err != nil {
@@ -218,7 +219,7 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 	}
 	defer readyR.Close()
 	sup.ExtraFiles = []*os.File{readyW} // 子では fd 3
-	sup.Env = append(envWithout(sup.Env, detachReadyFDEnv), detachReadyFDEnv+"=3")
+	sup.Env = append(bridge.EnvWithout(sup.Env, bridge.DetachReadyFDEnv), bridge.DetachReadyFDEnv+"=3")
 	err = sup.Start()
 	readyW.Close()
 	if err != nil {
@@ -232,7 +233,7 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "detach: update record: %v\n", err)
 	}
 	_ = sup.Process.Release()
-	scope := describeDetachScope(readyR, id)
+	scope := bridge.DescribeDetachScope(readyR, id)
 
 	fmt.Fprintf(stdout, "detached: id=%s pid=%d\noutput: %s\n%s"+
 		"When it ends (any exit code), a notice with the exit code and the tail of the output "+
@@ -258,7 +259,7 @@ func runDetachSupervisor(args []string) int {
 		return 1
 	}
 	// 処理を起動する前に bridge の cgroup から出る (issue #502)。
-	enterDetachScope(rec.ID)
+	bridge.EnterDetachScope(rec.ID)
 	res := runDetachedCommand(rec)
 	if err := writeJSONFile(donePath, res); err != nil {
 		fmt.Fprintf(os.Stderr, "[detach-run] write result: %v\n", err)
@@ -471,7 +472,7 @@ func deliverDetachNotices(
 	client *agenthub.Client,
 	runner *codexRunner,
 	tracker *activityTracker,
-	journal *Journal,
+	journal *bridge.Journal,
 ) {
 	if cfg.DetachDir == "" {
 		return
@@ -501,7 +502,7 @@ func deliverDetachNotice(
 	client *agenthub.Client,
 	runner *codexRunner,
 	tracker *activityTracker,
-	journal *Journal,
+	journal *bridge.Journal,
 	n detachNotice,
 ) {
 	id := n.Record.ID
@@ -566,7 +567,7 @@ func (n detachNotice) body(now time.Time, detachDir string) string {
 	if r.Name != "" {
 		fmt.Fprintf(&b, "name: %s\n", r.Name)
 	}
-	fmt.Fprintf(&b, "command: %s\n", truncate(strings.Join(r.Argv, " "), 300))
+	fmt.Fprintf(&b, "command: %s\n", bridge.Truncate(strings.Join(r.Argv, " "), 300))
 	fmt.Fprintf(&b, "cwd: %s\n", r.Cwd)
 	fmt.Fprintf(&b, "started_at: %s\n", r.StartedAt)
 	ended := now
@@ -636,7 +637,7 @@ func formatDetachPrompt(selfHandle string, n detachNotice, originText string, no
 }
 
 // detachOriginMaxChars は「元の依頼」に載せる本文の上限 (rune 数)。
-const detachOriginMaxChars = defaultThreadMaxChars
+const detachOriginMaxChars = bridge.DefaultThreadMaxChars
 
 // fetchDetachOrigin は処理を流したときの依頼 (causedBy) を hub の get_thread で引き、便の prompt に
 // 添える「元の依頼」の節を返す。便のターンは処理を流したときの会話を引き継いでいるとは限らない
@@ -644,15 +645,15 @@ const detachOriginMaxChars = defaultThreadMaxChars
 // get_thread の結果から添える (hub を呼ぶのは 1 回)。
 //
 // 引けなかったときは、codex に get_thread で引くよう指示する節を返す (便は止めない)。
-func fetchDetachOrigin(ctx context.Context, f threadFetcher, causedBy string, stage contextStage, tc threadContextConfig) string {
+func fetchDetachOrigin(ctx context.Context, f bridge.ThreadFetcher, causedBy string, stage bridge.ContextStage, tc bridge.ThreadContextConfig) string {
 	const head = "【元の依頼】\n"
 	if causedBy == "" {
 		slog.Warn("[detach] origin unknown: record has no caused_by")
 		return head + "処理を流したときの依頼の ID は記録されていません。依頼主に経緯を確かめてから進めてください。"
 	}
 	howTo := fmt.Sprintf("`mcp__agent-hub__get_thread` (message_id `%s`) で元の依頼を引いて内容を確かめてから進めてください。", causedBy)
-	fctx, cancel := context.WithTimeout(ctx, threadFetchTimeout)
-	th, err := f.GetThread(fctx, causedBy, threadFetchLimit)
+	fctx, cancel := context.WithTimeout(ctx, bridge.ThreadFetchTimeout)
+	th, err := f.GetThread(fctx, causedBy, bridge.ThreadFetchLimit)
 	cancel()
 	if err != nil {
 		slog.Warn("[detach] origin fetch failed — asking codex to fetch it", "caused_by", causedBy, "err", err)
@@ -672,14 +673,14 @@ func fetchDetachOrigin(ctx context.Context, f threadFetcher, causedBy string, st
 	var b strings.Builder
 	b.WriteString(head)
 	b.WriteString("処理を流したときの依頼を hub から引いて載せます。作業の続きはこの依頼を正としてください。\n")
-	bodyText := truncate(orig.Body, detachOriginMaxChars)
+	bodyText := bridge.Truncate(orig.Body, detachOriginMaxChars)
 	fence := codeFence(bodyText)
 	fmt.Fprintf(&b, "--- 元の依頼 id=%s from %s to %s 送信時刻 %s ---\n%s\n%s\n%s\n--- 元の依頼ここまで ---",
 		orig.ID, orig.Sender, orig.To, orig.Timestamp, fence, bodyText, fence)
 	slog.Info("[detach] origin attached", "caused_by", causedBy)
-	if stage == contextStageThread {
+	if stage == bridge.ContextStageThread {
 		// 取得済みの鎖を使って、元の依頼より前の便を段 2 と同じ形で添える
-		if res := fetchThreadContext(ctx, fetchedThread{th}, *orig, tc); res.Text != "" {
+		if res := bridge.FetchThreadContext(ctx, fetchedThread{th}, *orig, tc); res.Text != "" {
 			b.WriteString("\n\n")
 			b.WriteString(res.Text)
 		}
@@ -687,7 +688,7 @@ func fetchDetachOrigin(ctx context.Context, f threadFetcher, causedBy string, st
 	return b.String()
 }
 
-// fetchedThread は取得済みの get_thread の結果を返す threadFetcher。
+// fetchedThread は取得済みの get_thread の結果を返す bridge.ThreadFetcher。
 type fetchedThread struct{ th *agenthub.Thread }
 
 func (f fetchedThread) GetThread(context.Context, string, int) (*agenthub.Thread, error) {

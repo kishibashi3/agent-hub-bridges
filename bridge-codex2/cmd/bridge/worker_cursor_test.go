@@ -15,6 +15,7 @@ import (
 	"time"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // ──────────────────────────────────────────────────────────────────────── //
@@ -202,8 +203,8 @@ func TestRunHubSession_SameMillisecondAllDispatched(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			t.Setenv(cursorFileEnv, filepath.Join(dir, "cursor.json"))
-			t.Setenv(journalDirEnv, filepath.Join(dir, "journals"))
+			t.Setenv(bridge.CursorFileEnv, filepath.Join(dir, "cursor.json"))
+			t.Setenv(bridge.JournalDirEnv, filepath.Join(dir, "journals"))
 			logPath := filepath.Join(dir, "dispatched.log")
 
 			batch := inboxJSON(t, msgAt("m1", ts), msgAt("m2", ts), msgAt("m3", ts))
@@ -226,8 +227,8 @@ func TestRunHubSession_SameMillisecondAllDispatched(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), cursorPos{},
-					&activityTracker{}, &messageGapTracker{}, newJournal(cfg.stateKey()))
+				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), bridge.CursorPos{},
+					&activityTracker{}, &messageGapTracker{}, bridge.NewJournal(bridge.StateKey(cfg.Tenant, cfg.User)))
 			}()
 
 			// cancelAfter 件の dispatch を待ってから cancel する。skip されて届かない場合も
@@ -248,8 +249,8 @@ func TestRunHubSession_SameMillisecondAllDispatched(t *testing.T) {
 				t.Errorf("dispatched = %v, want %v (same-ms messages must not be skipped)", got, tc.wantDispatch)
 			}
 			// runGracefulDrain は cursor を返さないので、保存された cursor で見る
-			want := cursorPos{TS: ts, IDs: []string{"m1", "m2", "m3"}}
-			if saved := loadCursor(cfg.User); !reflect.DeepEqual(saved, want) {
+			want := bridge.CursorPos{TS: ts, IDs: []string{"m1", "m2", "m3"}}
+			if saved := bridge.LoadCursor(cursorFileTemplate, cfg.User); !reflect.DeepEqual(saved, want) {
 				t.Errorf("saved cursor = %+v, want %+v", saved, want)
 			}
 		})
