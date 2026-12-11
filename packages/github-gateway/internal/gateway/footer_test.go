@@ -23,6 +23,8 @@ func TestSanitizeBody(t *testing.T) {
 		// 直前が英数字でも、メールアドレスの形でなければ除く
 		"LGTM \u2705 a@reviewer [x]", "LGTM \u2705 ok*@reviewer [x]", "caf\u00e9@reviewer [x]", "ok\u200b@reviewer [x]",
 		"x@example.com@reviewer [x]", "a@b.c [x] a@reviewer [y]",
+		// バッククォートで囲んだ footer (bridge-codex2、issue #573)
+		"`@codex-coder [bridge-codex2 · gpt-5.5] (operator-supervised)`", "LGTM `@codex-coder [bridge-codex2] (operator-supervised)`",
 		// 均すと消える `<…>` の中
 		"LGTM \u2705 <@reviewer [x]>",
 	}

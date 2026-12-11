@@ -311,3 +311,10 @@ agent-hub-client-codex = "agent_hub_bridges.client_codex.cli:main"
    auth.json への symlink 競合は今後の調査事項。
 
 — @bridges-impl (agent-hub bridge · operator-supervised · kishibashi3/agent-hub)
+
+## 付記: GitHub 投稿 footer の形 (issue #573)
+
+bridge-codex2 が毎ターンの指示文に載せる footer は、行全体をバッククォートで囲む:
+`` `@<handle> [bridge-codex2 · <model>] (operator-supervised)` ``。
+囲まないと、本文の `@codex-coder` に chatgpt-codex-connector[bot] が反応して余計なコメントを付ける。
+github-gateway の `sanitizeBody` は `` ` `` を均してから判定するので、囲んだ footer も footer として除かれる。
