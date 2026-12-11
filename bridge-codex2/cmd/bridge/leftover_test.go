@@ -18,13 +18,6 @@ import (
 	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
-// startMarked は env に runID の印 (runID が "" なら印なし) を付けて script を起動する。
-// 終わったら reap されるよう Wait を goroutine で回す。テストの終わりに必ず止める。
-// alive は pid が生きていて zombie でないかを返す。
-// 便の印を持つものだけが対象になる。別の便・別の bridge の印、前方一致するだけの印、印なしは対象外。
-// 既定 (kill=false) では止めずにログに出す。
-// 有効 (kill=true) では止める。SIGTERM を無視するものは猶予の後に SIGKILL する。
-// waitLeftoverGone は pid が消える (または zombie になる) まで待つ。残っていれば kill して失敗にする。
 // writeLeftoverFakeCodex は prompt を読み切った後、ツールの `setsid ... &` のように子を起動して
 // pid を pidPath に書き、gate が "" でなければそのファイルができるまで待ってから終わる codex CLI 代替を書く。
 // (codex はコマンドごとにそのシェルのプロセスグループを片付けるので、残るのは setsid したものだけ)
@@ -161,7 +154,7 @@ func TestDetach_SupervisorDoesNotInheritRunMark(t *testing.T) {
 	if res := waitDone(t, dir, rec); res.ExitCode != 0 {
 		t.Fatalf("result = %+v", res)
 	}
-	if tail := readTail(rec.LogPath, 1000); tail != "mark=unset" {
+	if tail := bridge.ReadTail(rec.LogPath, 1000); tail != "mark=unset" {
 		t.Errorf("detached command saw %q, want mark=unset", tail)
 	}
 }
@@ -189,32 +182,6 @@ func TestResolveReapLeftovers(t *testing.T) {
 			}
 		})
 	}
-}
-
-// exec の途中のプロセスは environ が空や途中までで読め、印が見えないことがある (CI で
-// TestQuery_ReapLeftoversOff_LogsOnly が落ちた原因)。collectLeftovers は 2 回目の走査で見つける。
-// 手元では /proc の走査が子に届く前に exec が終わって再現しないので、読み出しを差し替えて
-// 1 回目の読みを空・途中までにする。差し替える前の本物の読みが exec の途中に当たることもあるので、
-// 先に exec の完了を待つ。
-// waitExecMarked は pid が comm への exec を終え、environ に run の印が見えるまで待つ。
-// exec の前の sh にも印があるので、印だけを待つと、直後の読みが exec の途中に当たりうる。
-// comm を先に読むので、comm が変わった後に見えた印は exec 後のもの。
-
-func startMarked(t *testing.T, runID, script string) int {
-	t.Helper()
-	cmd := exec.Command("sh", "-c", script)
-	cmd.Env = bridge.EnvWithout(os.Environ(), bridge.EngineRunEnv)
-	if runID != "" {
-		cmd.Env = append(cmd.Env, bridge.EngineRunEnvEntry(runID))
-	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	go func() { _ = cmd.Wait() }()
-	pid := cmd.Process.Pid
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-	return pid
 }
 
 func alive(pid int) bool {

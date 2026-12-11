@@ -3,7 +3,7 @@ module github.com/kishibashi3/agent-hub-bridges/packages/github-gateway
 go 1.25.0
 
 require (
-	github.com/kishibashi3/agent-hub-sdk/go v0.11.1
+	github.com/kishibashi3/agent-hub-sdk/go v0.11.2
 	github.com/yuin/goldmark v1.8.7
 	golang.org/x/net v0.58.0
 	golang.org/x/text v0.41.0
