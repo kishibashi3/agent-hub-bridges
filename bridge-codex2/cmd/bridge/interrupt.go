@@ -22,6 +22,7 @@ import (
 	"time"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // autoNoticePrefix は中断通知の先頭文字列。受信側の echo 判定 (autoReplyCommonPrefix) に掛かる。
@@ -40,7 +41,7 @@ const detachInterruptNoticeBody = autoNoticePrefix + " bridge の停止 (再起�
 	"次の起動で出し直します。送り直さないでください。"
 
 // sendInterruptNotice は停止で中断した msg の送り主へ中断通知を 1 通送る。
-func sendInterruptNotice(ctx context.Context, client *agenthub.Client, journal *Journal, msg agenthub.Message) {
+func sendInterruptNotice(ctx context.Context, client *agenthub.Client, journal *bridge.Journal, msg agenthub.Message) {
 	if isAutoErrorEcho(msg.Body) {
 		slog.Warn("sendInterruptNotice: inbound is an auto reply — not sending interrupt notice (issue #337)",
 			"msg_id", msg.ID, "from", msg.Sender)
@@ -58,7 +59,7 @@ func sendInterruptNotice(ctx context.Context, client *agenthub.Client, journal *
 
 // sendDetachInterruptNotice は停止で中断した detach 便の送り主へ中断通知を 1 通送る (issue #437)。
 // 通常の依頼と異なり、便は次の起動で出し直される。
-func sendDetachInterruptNotice(ctx context.Context, client *agenthub.Client, journal *Journal, msg agenthub.Message) {
+func sendDetachInterruptNotice(ctx context.Context, client *agenthub.Client, journal *bridge.Journal, msg agenthub.Message) {
 	if isAutoErrorEcho(msg.Body) {
 		slog.Warn("sendDetachInterruptNotice: inbound is an auto reply — not sending interrupt notice (issue #437)",
 			"msg_id", msg.ID, "from", msg.Sender)
@@ -121,14 +122,14 @@ func unfinishedNoticeBody(cmds []string, skippedLines int) string {
 		}
 		// issue #433 Suggestion 3: 改行を空白に置き換えて、`- ...` の行を偽装できないようにする
 		c = strings.ReplaceAll(strings.ReplaceAll(c, "\n", " "), "\r", " ")
-		b.WriteString("\n- " + truncate(c, unfinishedNoticeMaxCommandLen))
+		b.WriteString("\n- " + bridge.Truncate(c, unfinishedNoticeMaxCommandLen))
 	}
 	return b.String()
 }
 
 // sendUnfinishedNotice は、終わっていないコマンドを残してターンが終わった依頼の送り主へ
 // 通知を 1 通送る (issue #397)。skippedLines は読み捨てた行数 (issue #433)。
-func sendUnfinishedNotice(ctx context.Context, client *agenthub.Client, journal *Journal, msg agenthub.Message, cmds []string, skippedLines int) {
+func sendUnfinishedNotice(ctx context.Context, client *agenthub.Client, journal *bridge.Journal, msg agenthub.Message, cmds []string, skippedLines int) {
 	if isAutoErrorEcho(msg.Body) {
 		return
 	}

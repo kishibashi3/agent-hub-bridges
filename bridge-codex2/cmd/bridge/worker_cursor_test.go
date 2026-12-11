@@ -15,6 +15,7 @@ import (
 	"time"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // ──────────────────────────────────────────────────────────────────────── //
@@ -203,7 +204,7 @@ func TestRunHubSession_SameMillisecondAllDispatched(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv(cursorFileEnv, filepath.Join(dir, "cursor.json"))
-			t.Setenv(journalDirEnv, filepath.Join(dir, "journals"))
+			t.Setenv(bridge.JournalDirEnv, filepath.Join(dir, "journals"))
 			logPath := filepath.Join(dir, "dispatched.log")
 
 			batch := inboxJSON(t, msgAt("m1", ts), msgAt("m2", ts), msgAt("m3", ts))
@@ -227,7 +228,7 @@ func TestRunHubSession_SameMillisecondAllDispatched(t *testing.T) {
 			go func() {
 				defer close(done)
 				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), cursorPos{},
-					&activityTracker{}, &messageGapTracker{}, newJournal(cfg.stateKey()))
+					&activityTracker{}, &messageGapTracker{}, bridge.NewJournal(bridge.StateKey(cfg.Tenant, cfg.User)))
 			}()
 
 			// cancelAfter 件の dispatch を待ってから cancel する。skip されて届かない場合も

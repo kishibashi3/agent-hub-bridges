@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // TestRunHubSession_ShutdownLeavesRestUnread は、バッチの 1 便目を処理中に停止したとき、
@@ -34,7 +36,7 @@ func TestRunHubSession_ShutdownLeavesRestUnread(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv(cursorFileEnv, filepath.Join(dir, "cursor.json"))
-			t.Setenv(journalDirEnv, filepath.Join(dir, "journals"))
+			t.Setenv(bridge.JournalDirEnv, filepath.Join(dir, "journals"))
 			logPath := filepath.Join(dir, "dispatched.log")
 
 			// 本文を記録し、m1 だけは停止されるまで返さない codex
@@ -68,7 +70,7 @@ func TestRunHubSession_ShutdownLeavesRestUnread(t *testing.T) {
 			go func() {
 				defer close(done)
 				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), cursorPos{},
-					&activityTracker{}, &messageGapTracker{}, newJournal(cfg.stateKey()))
+					&activityTracker{}, &messageGapTracker{}, bridge.NewJournal(bridge.StateKey(cfg.Tenant, cfg.User)))
 			}()
 
 			deadline := time.Now().Add(5 * time.Second)

@@ -62,9 +62,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // version はビルド時に ldflags で inject する。
@@ -114,9 +114,9 @@ type config struct {
 	// GitHubFooter は bridge が真値から組成した GitHub 投稿用 footer (issue #336 #5)。
 	GitHubFooter string
 	// ContextStage は AGENT_HUB_CONTEXT_STAGE で選んだ文脈の段 (issue #339)。
-	ContextStage contextStage
+	ContextStage bridge.ContextStage
 	// ThreadContext は段 2 (thread) で添える量の上限 (issue #340、threadctx.go)。
-	ThreadContext threadContextConfig
+	ThreadContext bridge.ThreadContextConfig
 	// GHReadTokenFile は --gh-read-token-file (#545 R1-b、ghread.go)。"" = off (env を変えない)。
 	GHReadTokenFile string
 	// GHReadConfigDir は on のとき GH_CONFIG_DIR に入れる空の dir (<journal dir>/gh-read/<stateKey>)。
@@ -287,12 +287,12 @@ func parseConfig() (*config, error) {
 	}
 
 	// context stage: AGENT_HUB_CONTEXT_STAGE env > none (issue #339)
-	resolvedContextStage, err := resolveContextStage()
+	resolvedContextStage, err := bridge.ResolveContextStage()
 	if err != nil {
 		return nil, err
 	}
 	// 段 2 の上限: AGENT_HUB_THREAD_MAX_MESSAGES / AGENT_HUB_THREAD_MAX_CHARS env > 既定値 (issue #340)
-	resolvedThreadContext, err := resolveThreadContextConfig()
+	resolvedThreadContext, err := bridge.ResolveThreadContextConfig()
 	if err != nil {
 		return nil, err
 	}
@@ -305,21 +305,18 @@ func parseConfig() (*config, error) {
 
 	// tenant は記録ファイル・ディレクトリ名に入るため、パス区切りを含む値は受け付けない (issue #436)
 	resolvedTenant := tenantValue(*tenant)
-	if err := validateTenantForFileName(resolvedTenant); err != nil {
+	if err := bridge.ValidateTenantForFileName(resolvedTenant); err != nil {
 		return nil, err
 	}
 
 	// stateKey を計算 (issue #436: tenant 指定時は tenant__user)
-	stateKey := participantVal
-	if resolvedTenant != "" {
-		stateKey = resolvedTenant + stateKeySep + participantVal
-	}
+	stateKey := bridge.StateKey(resolvedTenant, participantVal)
 
 	// codex-home dir: tenant 指定時は <tenant>__<user> (issue #436)
 	codexHomeDir = filepath.Join(filepath.Dir(codexHomeDir), stateKey)
 
 	// journal dir を取得 (DetachDir の計算と migrateStateFiles に必要、issue #436)
-	journalDir := filepath.Dir(newJournal(stateKey).path)
+	journalDir := filepath.Dir(bridge.NewJournal(stateKey).Path())
 
 	// #545 R1-b: 読み取り専用の鍵。IAT と同時指定・相対 path は起動しない。
 	if err := validateGHReadFlag(*ghReadTokenFile, os.Getenv); err != nil {
@@ -641,10 +638,10 @@ func main() {
 		"codex_home", cfg.CodexHomeDir,
 		"log_file", orDefault(cfg.LogFile, "(stderr only)"),
 	)
-	logContextStage(cfg.ContextStage, cfg.ThreadContext)
+	bridge.LogContextStage(cfg.ContextStage, cfg.ThreadContext)
 
 	// 旧名 (user のみ) の記録ファイル・ディレクトリを tenant 付きの名前へ移す (issue #436)
-	migrateStateFiles(cfg)
+	bridge.MigrateStateFiles(cfg.Tenant, cfg.User, cfg.JournalDir, cfg.CodexHomeDir)
 
 	// CODEX_HOME セットアップ (config.toml + auth.json symlink)
 	if err := setupCodexHome(cfg); err != nil {
@@ -683,17 +680,6 @@ func sleepWithContext(ctx context.Context, d time.Duration) {
 	case <-ctx.Done():
 	case <-timer.C:
 	}
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	// UTF-8 文字境界まで戻す (issue #433)
-	for n > 0 && n < len(s) && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "..."
 }
 
 func orDefault(s, fallback string) string {

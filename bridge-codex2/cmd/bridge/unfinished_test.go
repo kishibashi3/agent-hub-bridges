@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // issue #397: codex CLI 0.163.0 の実出力と同じ形の command_execution 行。
@@ -72,13 +74,13 @@ func TestUnfinishedNoticeBody_WithSkippedLines(t *testing.T) {
 func TestTruncate_UTF8Boundary(t *testing.T) {
 	// 日本語を含む 200 バイト超のコマンド
 	cmd := "python3 -c 'print(\"こんにちは世界\")' && " + strings.Repeat("x", 200)
-	truncated := truncate(cmd, 100)
+	truncated := bridge.Truncate(cmd, 100)
 	if !utf8.ValidString(truncated) {
-		t.Errorf("truncate(%q, 100) = %q is not valid UTF-8", cmd, truncated)
+		t.Errorf("bridge.Truncate(%q, 100) = %q is not valid UTF-8", cmd, truncated)
 	}
 	// "..." を除いた本体が 100 バイト以下であること
 	if len(strings.TrimSuffix(truncated, "...")) > 100 {
-		t.Errorf("truncate(%q, 100) = %q, len (without ...) = %d, want <= 100",
+		t.Errorf("bridge.Truncate(%q, 100) = %q, len (without ...) = %d, want <= 100",
 			cmd, truncated, len(strings.TrimSuffix(truncated, "...")))
 	}
 }

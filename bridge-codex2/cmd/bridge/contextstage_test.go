@@ -7,46 +7,13 @@ import (
 	"strings"
 	"testing"
 	"time"
-)
 
-// TestResolveContextStage は AGENT_HUB_CONTEXT_STAGE の解決を確認する (issue #339)。
-// 値は bridge-claude2 と揃えている。
-func TestResolveContextStage(t *testing.T) {
-	cases := []struct {
-		env     string
-		want    contextStage
-		wantErr bool
-	}{
-		{env: "", want: contextStageNone},
-		{env: "none", want: contextStageNone},
-		{env: "last", want: contextStageLast},
-		{env: "thread", want: contextStageThread},
-		{env: "chain", wantErr: true},
-		{env: "NONE", wantErr: true},
-	}
-	for _, c := range cases {
-		t.Run(c.env, func(t *testing.T) {
-			t.Setenv(contextStageEnv, c.env)
-			got, err := resolveContextStage()
-			if c.wantErr {
-				if err == nil {
-					t.Fatalf("env %q: want error, got %q", c.env, got)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("env %q: unexpected error: %v", c.env, err)
-			}
-			if got != c.want {
-				t.Fatalf("env %q: got %q, want %q", c.env, got, c.want)
-			}
-		})
-	}
-}
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
+)
 
 // runStageQueries は段 stage の runner で query を 2 回流し、codex に渡った引数を 1 行ずつ返す。
 // marker file を先に置いておけるよう、withMarker を受け取る。
-func runStageQueries(t *testing.T, stage contextStage, withMarker bool) (args []string, markerExists bool) {
+func runStageQueries(t *testing.T, stage bridge.ContextStage, withMarker bool) (args []string, markerExists bool) {
 	t.Helper()
 	dir := t.TempDir()
 	argsLog := filepath.Join(dir, "args.log")
@@ -92,7 +59,7 @@ func isResume(args string) bool {
 // 既存の marker file があっても resume しないことを確認する (issue #339)。
 func TestContextStageNone_NewSessionEveryMessage(t *testing.T) {
 	for _, withMarker := range []bool{false, true} {
-		args, markerExists := runStageQueries(t, contextStageNone, withMarker)
+		args, markerExists := runStageQueries(t, bridge.ContextStageNone, withMarker)
 		if len(args) != 2 {
 			t.Fatalf("withMarker=%v: want 2 codex runs, got %d: %q", withMarker, len(args), args)
 		}
@@ -111,7 +78,7 @@ func TestContextStageNone_NewSessionEveryMessage(t *testing.T) {
 // TestContextStageLast_ResumesAfterFirst は旧挙動 (last) で 2 回目から resume --last になり、
 // marker file を書くことを確認する。marker が既にあれば 1 回目から resume する。
 func TestContextStageLast_ResumesAfterFirst(t *testing.T) {
-	args, markerExists := runStageQueries(t, contextStageLast, false)
+	args, markerExists := runStageQueries(t, bridge.ContextStageLast, false)
 	if len(args) != 2 || isResume(args[0]) || !isResume(args[1]) {
 		t.Fatalf("want [new, resume], got %q", args)
 	}
@@ -119,7 +86,7 @@ func TestContextStageLast_ResumesAfterFirst(t *testing.T) {
 		t.Error("stage last must write the session marker")
 	}
 
-	args, _ = runStageQueries(t, contextStageLast, true)
+	args, _ = runStageQueries(t, bridge.ContextStageLast, true)
 	if len(args) != 2 || !isResume(args[0]) || !isResume(args[1]) {
 		t.Fatalf("with marker: want [resume, resume], got %q", args)
 	}
