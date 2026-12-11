@@ -12,6 +12,8 @@ github.com/kishibashi3/agent-hub-sdk/go v0.11.1 h1:QFQSuMUDTquqPxfOUpGpZz0x3x2uE
 github.com/kishibashi3/agent-hub-sdk/go v0.11.1/go.mod h1:lyJOIs0Hzu31ntL1tS622Ef1+CM3530LcyxxcoxIsls=
 github.com/kishibashi3/agent-hub-sdk/go v0.11.2 h1:r5CbZqQeBFfpZW/aiX/Nu03WcM7WeP+rq8JQzzjZPHg=
 github.com/kishibashi3/agent-hub-sdk/go v0.11.2/go.mod h1:lyJOIs0Hzu31ntL1tS622Ef1+CM3530LcyxxcoxIsls=
+github.com/kishibashi3/agent-hub-sdk/go v0.11.4 h1:4QkhsVwnWxjKmLDDPht6sndaJrSEg8151k3wFJK5AFQ=
+github.com/kishibashi3/agent-hub-sdk/go v0.11.4/go.mod h1:lyJOIs0Hzu31ntL1tS622Ef1+CM3530LcyxxcoxIsls=
 github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsReI=
 github.com/mattn/go-isatty v0.0.24/go.mod h1:nMCL3Zebbrt45jsMDgnfIwz6ydEQApk5oEI3HqDio6A=
 github.com/ncruces/go-strftime v1.0.0 h1:HMFp8mLCTPp341M/ZnA4qaf7ZlsbTc+miZjCLOFAw7w=

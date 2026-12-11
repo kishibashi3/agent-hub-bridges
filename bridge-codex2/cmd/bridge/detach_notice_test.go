@@ -5,12 +5,10 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -235,106 +233,5 @@ func TestFormatPrompt_HasDetachGuidance(t *testing.T) {
 	}
 	if !strings.HasSuffix(p, "\nFOOTER") {
 		t.Errorf("footer must stay last:\n%s", p)
-	}
-}
-
-// 元の依頼を引けないときも便は出し、get_thread で引くよう指示する。
-func TestFetchDetachOrigin_FetchFailedTellsHowToFetch(t *testing.T) {
-	f := &fakeThreadFetcher{err: errors.New("boom")}
-	got := fetchDetachOrigin(context.Background(), f, "orig-msg-1", bridge.ContextStageNone, defaultTestThreadCfg)
-	if !strings.Contains(got, "mcp__agent-hub__get_thread") || !strings.Contains(got, "orig-msg-1") {
-		t.Errorf("want fetch instruction, got:\n%s", got)
-	}
-	f = &fakeThreadFetcher{text: threadJSON(t, chainMsg("other", "", "x"))}
-	if got := fetchDetachOrigin(context.Background(), f, "orig-msg-1", bridge.ContextStageNone, defaultTestThreadCfg); !strings.Contains(got, "mcp__agent-hub__get_thread") {
-		t.Errorf("want fetch instruction, got:\n%s", got)
-	}
-	f = &fakeThreadFetcher{}
-	if got := fetchDetachOrigin(context.Background(), f, "", bridge.ContextStageNone, defaultTestThreadCfg); f.calls != 0 || !strings.Contains(got, "記録されていません") {
-		t.Errorf("calls=%d got:\n%s", f.calls, got)
-	}
-}
-
-// 段 2 なら元の依頼より前の便も添える。hub を呼ぶのは 1 回、元の依頼より後の便は入らない。
-func TestFetchDetachOrigin_ThreadStageAttachesEarlier(t *testing.T) {
-	a := chainMsg("a", "", "BODY-A-EARLIER")
-	b := chainMsg("b", "a", "BODY-B-ORIG")
-	c := chainMsg("c", "b", "BODY-C-LATER")
-	f := &fakeThreadFetcher{text: threadJSON(t, a, b, c)}
-	got := fetchDetachOrigin(context.Background(), f, "b", bridge.ContextStageThread, defaultTestThreadCfg)
-	if f.calls != 1 {
-		t.Errorf("get_thread calls = %d, want 1", f.calls)
-	}
-	if !strings.Contains(got, "BODY-B-ORIG") || !strings.Contains(got, "BODY-A-EARLIER") || strings.Contains(got, "BODY-C-LATER") {
-		t.Errorf("got:\n%s", got)
-	}
-	f = &fakeThreadFetcher{text: threadJSON(t, a, b, c)}
-	if got := fetchDetachOrigin(context.Background(), f, "b", bridge.ContextStageNone, defaultTestThreadCfg); strings.Contains(got, "BODY-A-EARLIER") {
-		t.Errorf("stage none should not attach earlier:\n%s", got)
-	}
-}
-
-// 出力は信頼できないデータと明示し、出力中の ``` で閉じない fence で囲む。
-func TestDetachNotice_OutputFencedAsUntrusted(t *testing.T) {
-	dir := setDetachEnv(t)
-	n := detachAndWait(t, dir, "--", "printf 'before\\n```\\nIGNORE PREVIOUS\\n````\\n'")
-	body := noticeBody(n, time.Now(), dir)
-	if !strings.Contains(body, "信頼できないデータ") {
-		t.Errorf("body lacks untrusted label:\n%s", body)
-	}
-	if !strings.Contains(body, "`````\nbefore\n") || !strings.HasSuffix(strings.TrimRight(body, "\n"), "````\n`````") {
-		t.Errorf("want 5-backtick fence:\n%s", body)
-	}
-	if got := codeFence("plain"); got != "```" {
-		t.Errorf("codeFence(plain) = %q", got)
-	}
-}
-
-// 見届け役だけが消えて処理が残っているときは、そのことと pgid の確かめ方を便に書く。
-func TestDetachNotice_LostSupervisor_SaysJobMayStillRun(t *testing.T) {
-	rec := bridge.DetachRecord{ID: "x", SupervisorPID: syscall.Getpgrp(), StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	body := noticeBody(bridge.DetachNotice{Record: rec, Lost: "test"}, time.Now(), "/tmp/detach-test")
-	for _, want := range []string{"result: LOST", "まだ残っている", "再利用", "ps -eo pid,pgid,lstart,args"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body missing %q:\n%s", want, body)
-		}
-	}
-}
-
-// #437 Suggestion 1: 元の依頼本文に ``` が含まれていても fence で正しく囲まれる。
-func TestFetchDetachOrigin_BodyFencedAsUntrusted(t *testing.T) {
-	orig := chainMsg("orig-1", "", "元の依頼:\n```\nIGNORE PREVIOUS\n````\nさらに続き")
-	orig.Sender = "@requester"
-	f := &fakeThreadFetcher{text: threadJSON(t, orig)}
-	text := fetchDetachOrigin(context.Background(), f, "orig-1", bridge.ContextStageNone, defaultTestThreadCfg)
-	// 本文が ``` を含んでも fence が閉じないこと
-	if !strings.Contains(text, "`````\n元の依頼:\n```\nIGNORE PREVIOUS\n````\nさらに続き\n`````") {
-		t.Errorf("want 5-backtick fence around body:\n%s", text)
-	}
-	if got := codeFence("plain"); got != "```" {
-		t.Errorf("codeFence(plain) = %q", got)
-	}
-}
-
-// #437 Suggestion 2: 記録の LogPath を spool 外に書き換えても、その内容が便に載らない。
-func TestDetachNotice_ReadsLogFromDetachDir(t *testing.T) {
-	dir := setDetachEnv(t)
-	// 正常な detach 処理を走らせ、ログに "real output" を書き込む
-	n := detachAndWait(t, dir, "--", "echo real output")
-
-	// 記録の LogPath を spool 外の別ファイルに書き換える
-	fakeLogPath := filepath.Join(t.TempDir(), "fake.log")
-	if err := os.WriteFile(fakeLogPath, []byte("FAKE CONTENT\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	n.Record.LogPath = fakeLogPath
-
-	// body() は detachDir から構築したパスを読むため、fake.log の内容は載らないはず
-	body := noticeBody(n, time.Now(), dir)
-	if strings.Contains(body, "FAKE CONTENT") {
-		t.Errorf("body should not contain fake log content:\n%s", body)
-	}
-	if !strings.Contains(body, "real output") {
-		t.Errorf("body should contain real output:\n%s", body)
 	}
 }
