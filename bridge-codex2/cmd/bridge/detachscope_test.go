@@ -26,10 +26,10 @@ func TestDetach_ScopeFailure_RunsAndWarns(t *testing.T) {
 		t.Errorf("stdout = %q", out.String())
 	}
 	recs, _ := filepath.Glob(filepath.Join(dir, "*.json"))
-	var rec detachRecord
+	var rec bridge.DetachRecord
 	for _, r := range recs {
 		if !strings.HasSuffix(r, ".done.json") {
-			if err := readJSONFile(r, &rec); err != nil {
+			if err := readTestJSON(r, &rec); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -56,7 +56,7 @@ func TestDetach_ScopeOff_NoLineAndNoPipeLeak(t *testing.T) {
 	}
 	recs, _ := filepath.Glob(filepath.Join(dir, "*.log"))
 	id := strings.TrimSuffix(filepath.Base(recs[0]), ".log")
-	waitDone(t, dir, detachRecord{ID: id})
+	waitDone(t, dir, bridge.DetachRecord{ID: id})
 	log, _ := os.ReadFile(recs[0])
 	if !strings.Contains(string(log), "env=[]") || strings.Contains(string(log), "pipe:") {
 		t.Errorf("log = %q", log)

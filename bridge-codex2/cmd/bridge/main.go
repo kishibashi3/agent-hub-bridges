@@ -607,7 +607,7 @@ func buildGitHubFooter(handle, bridgeType, model string) string {
 
 func main() {
 	// issue #397: codex のツールから呼ばれる detach / detach-run サブコマンド
-	if code, ok := runSubcommand(os.Args[1:]); ok {
+	if code, ok := bridge.RunSubcommand(os.Args[1:], bridge.DetachOptions{EngineName: "bridge-codex2"}); ok {
 		os.Exit(code)
 	}
 

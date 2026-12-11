@@ -508,11 +508,11 @@ func (r *codexRunner) detachEnv(ctx context.Context) []string {
 	}
 	var env []string
 	if exe, err := os.Executable(); err == nil {
-		env = append(env, detachBinEnv+"="+exe)
+		env = append(env, bridge.DetachBinEnv+"="+exe)
 	}
-	env = append(env, detachDirEnv+"="+r.cfg.DetachDir)
+	env = append(env, bridge.DetachDirEnv+"="+r.cfg.DetachDir)
 	if in, ok := ctx.Value(inboundKey{}).(inboundInfo); ok {
-		env = append(env, detachSessionEnv+"="+in.Session, detachCausedByEnv+"="+in.CausedBy)
+		env = append(env, bridge.DetachSessionEnv+"="+in.Session, bridge.DetachCausedByEnv+"="+in.CausedBy)
 	}
 	return env
 }

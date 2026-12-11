@@ -21,6 +21,8 @@ github.com/kishibashi3/agent-hub-sdk/go v0.11.0 h1:u8v0fr+f7doeh7ZPqkRsEn2SWonwo
 github.com/kishibashi3/agent-hub-sdk/go v0.11.0/go.mod h1:lyJOIs0Hzu31ntL1tS622Ef1+CM3530LcyxxcoxIsls=
 github.com/kishibashi3/agent-hub-sdk/go v0.11.1 h1:QFQSuMUDTquqPxfOUpGpZz0x3x2uEHehB6LZGiRAh48=
 github.com/kishibashi3/agent-hub-sdk/go v0.11.1/go.mod h1:lyJOIs0Hzu31ntL1tS622Ef1+CM3530LcyxxcoxIsls=
+github.com/kishibashi3/agent-hub-sdk/go v0.11.2 h1:r5CbZqQeBFfpZW/aiX/Nu03WcM7WeP+rq8JQzzjZPHg=
+github.com/kishibashi3/agent-hub-sdk/go v0.11.2/go.mod h1:lyJOIs0Hzu31ntL1tS622Ef1+CM3530LcyxxcoxIsls=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
