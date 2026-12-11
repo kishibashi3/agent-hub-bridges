@@ -46,7 +46,7 @@ import (
 // cursor / journal / tracker / gap_tracker を outer loop をまたいで共有する。
 // codexRunner は hasSession 状態を持つため reconnect をまたいで単一インスタンスを共有する。
 func runWorker(ctx context.Context, cfg *config) {
-	cursor := loadCursor(bridge.StateKey(cfg.Tenant, cfg.User))
+	cursor := bridge.LoadCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User))
 	journal := bridge.NewJournal(bridge.StateKey(cfg.Tenant, cfg.User))
 	tracker := &activityTracker{}
 	gapTracker := &messageGapTracker{}
@@ -112,11 +112,11 @@ func runHubSession(
 	ctx context.Context,
 	cfg *config,
 	runner *codexRunner,
-	cursor cursorPos,
+	cursor bridge.CursorPos,
 	tracker *activityTracker,
 	gapTracker *messageGapTracker,
 	journal *bridge.Journal,
-) (cursorPos, bool, error) {
+) (bridge.CursorPos, bool, error) {
 	client, err := agenthub.New(
 		cfg.AgentHubURL, cfg.GitHubPAT, cfg.User, cfg.Tenant,
 		agenthub.WithClientName("bridge-codex2"),
@@ -214,7 +214,7 @@ func runHubSession(
 
 			gapTracker.onMessageReceived(msg.ID)
 
-			if cursor.seen(msg) {
+			if cursor.Seen(msg) {
 				slog.Info("runHubSession: skipping already-seen message",
 					"msg_id", msg.ID, "ts", msg.Timestamp, "cursor", cursor.TS)
 				// best-effort: 失敗は致命的でなく、次回 polling で再試行される
@@ -231,9 +231,9 @@ func runHubSession(
 			}
 
 			// issue #176: MarkAsRead を handleOne 前に呼ぶ。pull では席が先に既読にした便は起こさない (#562)
-			if !bridge.ClaimForWake(ctx, client, cfg.Delivery == deliveryPull, msg, "runHubSession") {
-				cursor = cursor.advance(msg)
-				saveCursor(bridge.StateKey(cfg.Tenant, cfg.User), cursor)
+			if !bridge.ClaimForWake(ctx, client, cfg.Delivery == bridge.DeliveryPull, msg, "runHubSession") {
+				cursor = cursor.Advance(msg)
+				bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 				continue
 			}
 
@@ -245,8 +245,8 @@ func runHubSession(
 				logShutdownInFlight("runHubSession", msg, handleErr)
 			}
 
-			cursor = cursor.advance(msg)
-			saveCursor(bridge.StateKey(cfg.Tenant, cfg.User), cursor)
+			cursor = cursor.Advance(msg)
+			bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 		}
 
 		// push を受信すれば即時ループ、なければ PollInterval 待機 (issue #198)
@@ -281,11 +281,11 @@ func startupCatchup(
 	cfg *config,
 	client *agenthub.Client,
 	runner *codexRunner,
-	cursor cursorPos,
+	cursor bridge.CursorPos,
 	tracker *activityTracker,
 	gapTracker *messageGapTracker,
 	journal *bridge.Journal,
-) (cursorPos, error) {
+) (bridge.CursorPos, error) {
 	msgs, err := client.GetMessages(ctx)
 	if err != nil {
 		slog.Warn("[startup-catchup] get_messages failed; skipping", "err", err)
@@ -330,7 +330,7 @@ func startupCatchup(
 			continue
 		}
 
-		if cursor.seen(msg) {
+		if cursor.Seen(msg) {
 			slog.Info("[startup-catchup] skipping seen message",
 				"msg_id", msg.ID, "ts", msg.Timestamp, "cursor", cursor.TS)
 			// best-effort: 失敗は致命的でなく、次回 polling で再試行される
@@ -348,9 +348,9 @@ func startupCatchup(
 
 		gapTracker.onMessageReceived(msg.ID)
 
-		if !bridge.ClaimForWake(ctx, client, cfg.Delivery == deliveryPull, msg, "[startup-catchup]") {
-			cursor = cursor.advance(msg)
-			saveCursor(bridge.StateKey(cfg.Tenant, cfg.User), cursor)
+		if !bridge.ClaimForWake(ctx, client, cfg.Delivery == bridge.DeliveryPull, msg, "[startup-catchup]") {
+			cursor = cursor.Advance(msg)
+			bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 			continue
 		}
 
@@ -362,8 +362,8 @@ func startupCatchup(
 			logShutdownInFlight("[startup-catchup]", msg, handleErr)
 		}
 
-		cursor = cursor.advance(msg)
-		saveCursor(bridge.StateKey(cfg.Tenant, cfg.User), cursor)
+		cursor = cursor.Advance(msg)
+		bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 	}
 
 	return cursor, nil
@@ -415,7 +415,7 @@ func handleOne(
 	// 段 3 でも、文脈を添える。
 	// issue #562: pull では本文も文脈も載せない (席が get_thread / get_messages で引く)。
 	var prompt string
-	if cfg.Delivery == deliveryPull {
+	if cfg.Delivery == bridge.DeliveryPull {
 		prompt = formatWakePrompt("@"+cfg.User, msg, cfg.GitHubFooter, time.Now())
 	} else {
 		var threadCtx string
@@ -604,7 +604,7 @@ func runGracefulDrain(
 	client *agenthub.Client,
 	runner *codexRunner,
 	cfg *config,
-	cursor cursorPos,
+	cursor bridge.CursorPos,
 	tracker *activityTracker,
 	journal *bridge.Journal,
 	selfHandle string,
@@ -633,7 +633,7 @@ func runGracefulDrain(
 			_ = client.MarkAsRead(drainCtx, m.ID)
 			continue
 		}
-		if cursor.seen(m) {
+		if cursor.Seen(m) {
 			// best-effort: 失敗は致命的でなく、次回 polling で再試行される
 			_ = client.MarkAsRead(drainCtx, m.ID)
 			continue
@@ -659,16 +659,16 @@ func runGracefulDrain(
 
 	slog.Info("[drain] processing pending messages", "count", len(pending))
 	for _, msg := range pending {
-		if !bridge.ClaimForWake(drainCtx, client, cfg.Delivery == deliveryPull, msg, "[drain]") {
-			cursor = cursor.advance(msg)
-			saveCursor(bridge.StateKey(cfg.Tenant, cfg.User), cursor)
+		if !bridge.ClaimForWake(drainCtx, client, cfg.Delivery == bridge.DeliveryPull, msg, "[drain]") {
+			cursor = cursor.Advance(msg)
+			bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 			continue
 		}
 		if err := handleOne(drainCtx, client, runner, msg, cfg, tracker, journal); err != nil {
 			slog.Error("[drain] handleOne error", "msg_id", msg.ID, "err", err)
 		}
-		cursor = cursor.advance(msg)
-		saveCursor(bridge.StateKey(cfg.Tenant, cfg.User), cursor)
+		cursor = cursor.Advance(msg)
+		bridge.SaveCursor(cursorFileTemplate, bridge.StateKey(cfg.Tenant, cfg.User), cursor)
 	}
 	slog.Info("[drain] graceful drain completed")
 }

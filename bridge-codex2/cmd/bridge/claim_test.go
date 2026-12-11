@@ -41,7 +41,7 @@ func TestRunHubSession_PullSkipsMessageTakenBySeat(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			t.Setenv(cursorFileEnv, filepath.Join(dir, "cursor.json"))
+			t.Setenv(bridge.CursorFileEnv, filepath.Join(dir, "cursor.json"))
 			t.Setenv(bridge.JournalDirEnv, filepath.Join(dir, "journals"))
 			logPath := filepath.Join(dir, "dispatched.log")
 
@@ -59,7 +59,7 @@ func TestRunHubSession_PullSkipsMessageTakenBySeat(t *testing.T) {
 				PollInterval:      time.Hour,
 				SubprocessTimeout: 10 * time.Second,
 				ScannerBufferSize: 64 * 1024,
-				Delivery:          deliveryPull,
+				Delivery:          bridge.DeliveryPull,
 			}
 
 			ctx, cancel := context.WithCancel(context.Background())
@@ -67,7 +67,7 @@ func TestRunHubSession_PullSkipsMessageTakenBySeat(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), cursorPos{},
+				_, _, _ = runHubSession(ctx, cfg, newCodexRunner(cfg), bridge.CursorPos{},
 					&activityTracker{}, &messageGapTracker{}, bridge.NewJournal(bridge.StateKey(cfg.Tenant, cfg.User)))
 			}()
 			deadline := time.Now().Add(5 * time.Second)
@@ -101,16 +101,16 @@ func TestClaimForWake_PushIgnoresNewlyMarked(t *testing.T) {
 	if err := client.Initialize(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	cfg.Delivery = deliveryPush
-	if !bridge.ClaimForWake(context.Background(), client, cfg.Delivery == deliveryPull, msgAt("m1", ""), "test") {
+	cfg.Delivery = bridge.DeliveryPush
+	if !bridge.ClaimForWake(context.Background(), client, cfg.Delivery == bridge.DeliveryPull, msgAt("m1", ""), "test") {
 		t.Error("push must wake regardless of newly_marked")
 	}
-	cfg.Delivery = deliveryPull
-	if bridge.ClaimForWake(context.Background(), client, cfg.Delivery == deliveryPull, msgAt("m1", ""), "test") {
+	cfg.Delivery = bridge.DeliveryPull
+	if bridge.ClaimForWake(context.Background(), client, cfg.Delivery == bridge.DeliveryPull, msgAt("m1", ""), "test") {
 		t.Error("pull must not wake when newly_marked=false")
 	}
 	hub.srv.Close()
-	if !bridge.ClaimForWake(context.Background(), client, cfg.Delivery == deliveryPull, msgAt("m2", ""), "test") {
+	if !bridge.ClaimForWake(context.Background(), client, cfg.Delivery == bridge.DeliveryPull, msgAt("m2", ""), "test") {
 		t.Error("pull claim error must wake (do not drop the message)")
 	}
 }

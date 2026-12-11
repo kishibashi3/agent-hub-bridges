@@ -128,7 +128,7 @@ type config struct {
 	ReapLeftovers bool
 	// Delivery は便の受け取り方 (issue #562、delivery.go)。push (既定) = bridge が本文を渡す、
 	// pull = bridge は起こすだけで、席が get_messages で引く。--delivery / AGENT_HUB_DELIVERY で切り替える。
-	Delivery deliveryMode
+	Delivery bridge.DeliveryMode
 }
 
 func parseConfig() (*config, error) {
@@ -167,7 +167,7 @@ func parseConfig() (*config, error) {
 			deliverySet = true
 		}
 	})
-	resolvedDelivery, err := resolveDelivery(deliverySet, *delivery)
+	resolvedDelivery, err := bridge.ResolveDelivery(deliverySet, *delivery, bridge.DeliveryPush)
 	if err != nil {
 		return nil, err
 	}
