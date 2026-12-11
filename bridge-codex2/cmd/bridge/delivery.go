@@ -11,41 +11,10 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"time"
 
 	agenthub "github.com/kishibashi3/agent-hub-sdk/go"
 )
-
-// deliveryMode は便の受け取り方。
-type deliveryMode string
-
-const (
-	deliveryPush deliveryMode = "push"
-	deliveryPull deliveryMode = "pull"
-)
-
-// deliveryEnv は -delivery を指定しなかったときに見る env (issue #562)。
-const deliveryEnv = "AGENT_HUB_DELIVERY"
-
-// resolveDelivery は -delivery を解決する。
-// 優先順位: フラグ (指定したとき) > AGENT_HUB_DELIVERY env > push (既定 = 従来の配達)。
-func resolveDelivery(flagSet bool, flagVal string) (deliveryMode, error) {
-	raw := flagVal
-	src := "-delivery"
-	if !flagSet {
-		raw = os.Getenv(deliveryEnv)
-		src = deliveryEnv
-		if raw == "" {
-			return deliveryPush, nil
-		}
-	}
-	switch deliveryMode(raw) {
-	case deliveryPush, deliveryPull:
-		return deliveryMode(raw), nil
-	}
-	return "", fmt.Errorf("%s %q: must be push or pull", src, raw)
-}
 
 // formatWakePrompt は pull のときに codex に渡す起こす文面を組む (issue #562)。
 // 便の本文は載せない。載せるのは起動元の便の ID・送信者・送信時刻だけ。

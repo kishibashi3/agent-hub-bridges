@@ -210,7 +210,7 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 	// 別セッションにして codex のプロセスグループ・ツールのシェルの片付けから外す。
 	sup.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// issue #377: 便ごとの印を外す。ターンを越える処理の正規の経路なので、便の終わりに止めさせない。
-	sup.Env = envWithout(os.Environ(), engineRunEnv)
+	sup.Env = bridge.EnvWithout(os.Environ(), bridge.EngineRunEnv)
 	// issue #502: 見届け役が別の unit に移った結果を受け取る pipe。
 	readyR, readyW, err := os.Pipe()
 	if err != nil {
@@ -219,7 +219,7 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 	}
 	defer readyR.Close()
 	sup.ExtraFiles = []*os.File{readyW} // 子では fd 3
-	sup.Env = append(envWithout(sup.Env, detachReadyFDEnv), detachReadyFDEnv+"=3")
+	sup.Env = append(bridge.EnvWithout(sup.Env, bridge.DetachReadyFDEnv), bridge.DetachReadyFDEnv+"=3")
 	err = sup.Start()
 	readyW.Close()
 	if err != nil {
@@ -233,7 +233,7 @@ func runDetach(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "detach: update record: %v\n", err)
 	}
 	_ = sup.Process.Release()
-	scope := describeDetachScope(readyR, id)
+	scope := bridge.DescribeDetachScope(readyR, id)
 
 	fmt.Fprintf(stdout, "detached: id=%s pid=%d\noutput: %s\n%s"+
 		"When it ends (any exit code), a notice with the exit code and the tail of the output "+
@@ -259,7 +259,7 @@ func runDetachSupervisor(args []string) int {
 		return 1
 	}
 	// 処理を起動する前に bridge の cgroup から出る (issue #502)。
-	enterDetachScope(rec.ID)
+	bridge.EnterDetachScope(rec.ID)
 	res := runDetachedCommand(rec)
 	if err := writeJSONFile(donePath, res); err != nil {
 		fmt.Fprintf(os.Stderr, "[detach-run] write result: %v\n", err)

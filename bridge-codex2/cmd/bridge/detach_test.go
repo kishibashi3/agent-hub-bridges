@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
 
 // TestMain は test binary が detach の見届け役 (detach-run) として起動されたときに
@@ -17,7 +19,7 @@ func TestMain(m *testing.M) {
 		os.Exit(code)
 	}
 	// テストから実ホストの systemd に scope を作らない (作るテストは自分で on にする)。
-	os.Setenv(detachScopeEnv, "off")
+	os.Setenv(bridge.DetachScopeEnv, "off")
 	os.Exit(m.Run())
 }
 
