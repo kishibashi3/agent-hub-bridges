@@ -325,8 +325,8 @@ func TestBuildGitHubFooter(t *testing.T) {
 	cases := []struct {
 		model, want string
 	}{
-		{"", "@codex-test [bridge-codex2] (operator-supervised)"},
-		{"gpt-5.5", "@codex-test [bridge-codex2 · gpt-5.5] (operator-supervised)"},
+		{"", "`@codex-test [bridge-codex2] (operator-supervised)`"},
+		{"gpt-5.5", "`@codex-test [bridge-codex2 · gpt-5.5] (operator-supervised)`"},
 	}
 	for _, tc := range cases {
 		if got := buildGitHubFooter("codex-test", bridgeType, tc.model); got != tc.want {
@@ -337,7 +337,7 @@ func TestBuildGitHubFooter(t *testing.T) {
 
 func TestFormatPrompt_Footer(t *testing.T) {
 	msg := msgAt("m1", c1TS)
-	footer := "@codex-test [bridge-codex2] (operator-supervised)"
+	footer := "`@codex-test [bridge-codex2] (operator-supervised)`"
 	if got := formatPrompt("@codex-test", msg, footer, "", time.Now()); !strings.HasSuffix(got, "\n"+footer) {
 		t.Errorf("prompt does not end with the footer:\n%s", got)
 	}

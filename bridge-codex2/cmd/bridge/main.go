@@ -589,7 +589,9 @@ func formatElapsed(d time.Duration) string {
 }
 
 // buildGitHubFooter は GitHub 投稿用の footer を bridge の知る真値から組む (issue #336 #5)。
-// 形式: @<handle> [<bridge-type> · <model>] (operator-supervised)
+// 形式: `@<handle> [<bridge-type> · <model>] (operator-supervised)` (行全体をバッククォートで囲む)
+//   - 囲む理由 (issue #573): 囲まないと本文の `@codex-coder` に chatgpt-codex-connector[bot] が反応して
+//     「create an environment」のコメントを付ける。コードスパンの中ならメンションにならない
 //   - model が空 (codex の既定 model を使う) なら model 欄ごと省略: [<bridge-type>]
 //
 // 欠けている真値は推測で埋めず省略する。GitHub アカウント名は載せない (issue #385)。
@@ -598,7 +600,7 @@ func buildGitHubFooter(handle, bridgeType, model string) string {
 	if model != "" {
 		bridgeLabel = bridgeType + " · " + model
 	}
-	return fmt.Sprintf("@%s [%s] (operator-supervised)", handle, bridgeLabel)
+	return fmt.Sprintf("`@%s [%s] (operator-supervised)`", handle, bridgeLabel)
 }
 
 // ──────────────────────────────────────────────────────────────────────── //
