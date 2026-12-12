@@ -14,97 +14,51 @@ func testCfg(t *testing.T, auth authMode, tenant string) *config {
 		Auth: auth, APIKey: "k-123", GeminiHomeDir: t.TempDir()}
 }
 
-func TestSettingsJSONHasNoSecrets(t *testing.T) {
-	for _, a := range []authMode{authLogin, authAPIKey} {
-		b, err := settingsJSON(testCfg(t, a, "t1"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		s := string(b)
-		if strings.Contains(s, "secret-pat") || strings.Contains(s, "k-123") {
-			t.Fatalf("secret leaked: %s", s)
-		}
-		var doc map[string]any
-		if err := json.Unmarshal(b, &doc); err != nil {
-			t.Fatal(err)
-		}
-		got := doc["security"].(map[string]any)["auth"].(map[string]any)["selectedType"]
-		if got != a.selectedType() {
-			t.Fatalf("selectedType = %v", got)
-		}
-		server := doc["mcpServers"].(map[string]any)[agentHubMCPServer].(map[string]any)
-		headers := server["headers"].(map[string]any)
-		if got := headers["X-Participant-Id"]; got != "${GEMINI_BRIDGE_PARTICIPANT_ID}" {
-			t.Fatalf("X-Participant-Id = %v", got)
-		}
-		if _, ok := headers["X-User-Id"]; ok {
-			t.Fatal("deprecated X-User-Id header is present")
-		}
-		if !strings.Contains(s, "X-Tenant-Id") {
-			t.Fatal("tenant header missing")
-		}
-	}
-	b, _ := settingsJSON(testCfg(t, authLogin, ""))
-	if strings.Contains(string(b), "X-Tenant-Id") {
-		t.Fatal("tenant header should be absent")
-	}
-}
-
-func TestWriteSettingsRewritesAuth(t *testing.T) {
-	cfg := testCfg(t, authLogin, "")
-	for _, a := range []authMode{authLogin, authAPIKey} {
-		cfg.Auth = a
-		if err := writeSettings(cfg); err != nil {
-			t.Fatal(err)
-		}
-		b, _ := os.ReadFile(filepath.Join(cfg.GeminiHomeDir, ".gemini", "settings.json"))
-		if !strings.Contains(string(b), a.selectedType()) {
-			t.Fatalf("auth %s not reflected: %s", a, b)
-		}
-	}
-}
-
-func TestSyncLoginCredsReplacesSymlinkAndKeepsMode(t *testing.T) {
-	host, seat := t.TempDir(), t.TempDir()
-	os.MkdirAll(filepath.Join(host, ".gemini"), 0o700)
-	os.WriteFile(filepath.Join(host, ".gemini", "oauth_creds.json"), []byte(`{"a":1}`), 0o644)
-	if err := syncLoginCreds(host, seat); err != nil {
+func TestWriteAgySettings(t *testing.T) {
+	cfg := testCfg(t, authLogin, "t1")
+	if err := writeSettings(cfg); err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(seat, ".gemini", "oauth_creds.json")
-	fi, _ := os.Stat(p)
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %o", fi.Mode().Perm())
-	}
-	os.WriteFile(filepath.Join(host, ".gemini", "oauth_creds.json"), []byte(`{"a":2}`), 0o600)
-	if err := syncLoginCreds(host, seat); err != nil {
+	path := filepath.Join(cfg.GeminiHomeDir, ".gemini", "config", "mcp_config.json")
+	stat, err := os.Stat(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(p); string(b) != `{"a":2}` {
-		t.Fatalf("not refreshed: %s", b)
+	if stat.Mode().Perm() != 0o600 {
+		t.Fatalf("config permissions: %o", stat.Mode().Perm())
 	}
-	if err := syncLoginCreds(t.TempDir(), seat); err == nil {
-		t.Fatal("want error when host creds missing")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Servers map[string]struct {
+			URL     string            `json:"serverUrl"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	server := doc.Servers[agentHubMCPServer]
+	if server.URL != cfg.AgentHubURL || server.Headers["Authorization"] != "Bearer secret-pat" ||
+		server.Headers["X-Participant-Id"] != cfg.User || server.Headers["X-Tenant-Id"] != cfg.Tenant {
+		t.Fatal("agy config is missing hub connection fields")
+	}
+	cfg.Tenant = ""
+	data, err = settingsJSON(cfg, data)
+	if err != nil || strings.Contains(string(data), "X-Tenant-Id") {
+		t.Fatal("agy config with no tenant must omit the tenant header")
 	}
 }
 
 func TestBuildEnv(t *testing.T) {
-	base := []string{"PATH=/bin", "HOME=/old", "GITHUB_PAT=old", "GEMINI_API_KEY=parent", envTenantID + "=old", envParticipantID + "=old"}
 	cfg := testCfg(t, authLogin, "")
-	env := strings.Join(buildEnv(base, cfg), "\n")
-	if strings.Contains(env, "GEMINI_API_KEY") || strings.Contains(env, "HOME=/old") || strings.Contains(env, envTenantID) {
-		t.Fatalf("bad env: %s", env)
-	}
-	if !strings.Contains(env, "GITHUB_PAT=secret-pat") || !strings.Contains(env, "HOME="+cfg.GeminiHomeDir) {
-		t.Fatalf("missing overrides: %s", env)
-	}
-	if !strings.Contains(env, envParticipantID+"="+cfg.User) || strings.Count(env, envParticipantID+"=") != 1 {
-		t.Fatalf("participant override: %s", env)
-	}
-	cfg = testCfg(t, authAPIKey, "t1")
-	env = strings.Join(buildEnv(base, cfg), "\n")
-	if !strings.Contains(env, "GEMINI_API_KEY=k-123") || strings.Count(env, "GEMINI_API_KEY") != 1 || !strings.Contains(env, envTenantID+"=t1") {
-		t.Fatalf("api-key env: %s", env)
+	base := []string{"PATH=/bin", "HOME=/old", "GITHUB_PAT=old", "GEMINI_API_KEY=parent", "XDG_CONFIG_HOME=/old/config"}
+	got := strings.Join(buildEnv(base, cfg), "\n")
+	want := "PATH=/bin\nHOME=" + cfg.GeminiHomeDir + "\nXDG_CONFIG_HOME=" + filepath.Join(cfg.GeminiHomeDir, ".config")
+	if got != want {
+		t.Fatal("agy environment does not match the seat configuration")
 	}
 }
 
