@@ -1,103 +1,79 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 )
 
-const (
-	envParticipantID = "GEMINI_BRIDGE_PARTICIPANT_ID"
-	envTenantID      = "GEMINI_BRIDGE_TENANT_ID"
+const agentHubMCPServer = "agent-hub"
 
-	agentHubMCPServer = "agent-hub"
-)
-
-// settingsJSON は <seat HOME>/.gemini/settings.json の中身を組む。実値 (PAT・API key) は書かず、
-// header は環境変数の参照 (${VAR}) にして、起動する subprocess の env で解決させる。
-//
-// 注: header の ${VAR} 展開と、環境変数の redaction の形は gemini-cli 0.73.0 のソース読みで、
-// 実接続は未検証 (M0 の結果)。PR 2 の動作確認で実測して直す。
-func settingsJSON(cfg *config) ([]byte, error) {
+func settingsJSON(cfg *config, existing []byte) ([]byte, error) {
+	document := make(map[string]json.RawMessage)
+	if len(bytes.TrimSpace(existing)) != 0 {
+		if err := json.Unmarshal(existing, &document); err != nil || document == nil {
+			return nil, fmt.Errorf("invalid agy MCP configuration")
+		}
+	}
+	servers := make(map[string]json.RawMessage)
+	if raw := document["mcpServers"]; raw != nil {
+		if err := json.Unmarshal(raw, &servers); err != nil || servers == nil {
+			return nil, fmt.Errorf("invalid agy mcpServers configuration")
+		}
+	}
 	headers := map[string]string{
-		"Authorization":    "Bearer ${GITHUB_PAT}",
-		"X-Participant-Id": "${" + envParticipantID + "}",
+		"Authorization":    "Bearer " + cfg.GitHubPAT,
+		"X-Participant-Id": cfg.User,
 	}
 	if cfg.Tenant != "" {
-		headers["X-Tenant-Id"] = "${" + envTenantID + "}"
+		headers["X-Tenant-Id"] = cfg.Tenant
 	}
-	doc := map[string]any{
-		"security": map[string]any{
-			"auth": map[string]any{"selectedType": cfg.Auth.selectedType()},
-			// shell tool に実値の鍵を渡さない。
-			"environmentVariableRedaction": map[string]any{
-				"enabled": true,
-				"blocked": []string{"GITHUB_PAT", "GEMINI_API_KEY"},
-			},
-		},
-		"mcpServers": map[string]any{
-			agentHubMCPServer: map[string]any{
-				"httpUrl": cfg.AgentHubURL,
-				"headers": headers,
-				"trust":   true,
-			},
-		},
+	entry, err := json.Marshal(map[string]any{
+		"serverUrl": cfg.AgentHubURL,
+		"headers":   headers,
+	})
+	if err != nil {
+		return nil, err
 	}
-	return json.MarshalIndent(doc, "", "  ")
+	servers[agentHubMCPServer] = entry
+	document["mcpServers"], err = json.Marshal(servers)
+	if err != nil {
+		return nil, err
+	}
+	return json.MarshalIndent(document, "", "  ")
 }
 
-// writeSettings は認証方式を含む settings.json を起動のたびに書き直す (方式の変更を反映するため)。
+// agy 1.5.30 used literal headers in the authenticated probe. Keep them in a
+// private, seat-specific file and exclude the PAT from the process environment.
 func writeSettings(cfg *config) error {
-	dir := filepath.Join(cfg.GeminiHomeDir, ".gemini")
+	dir := filepath.Join(cfg.GeminiHomeDir, ".gemini", "config")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create %q: %w", dir, err)
+		return fmt.Errorf("create agy config directory: %w", err)
 	}
-	b, err := settingsJSON(cfg)
+	path := filepath.Join(dir, "mcp_config.json")
+	existing, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	data, err := settingsJSON(cfg, existing)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "settings.json")
-	if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
-		return fmt.Errorf("write %q: %w", path, err)
-	}
-	return nil
-}
-
-// syncLoginCreds はホストの ~/.gemini/oauth_creds.json を席の HOME へコピーする (login のとき、起動前に毎回)。
-// gemini-cli は更新を rename で行うため symlink は使えない (M0、#572)。
-func syncLoginCreds(hostHome, seatHome string) error {
-	src := filepath.Join(hostHome, ".gemini", "oauth_creds.json")
-	in, err := os.Open(src)
-	if err != nil {
-		return fmt.Errorf("%s not found — run `gemini` on the host and log in first: %w", src, err)
-	}
-	defer in.Close()
-	dstDir := filepath.Join(seatHome, ".gemini")
-	if err := os.MkdirAll(dstDir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dstDir, ".oauth_creds.sync.*")
+	file, err := os.CreateTemp(dir, ".mcp-config-*")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
-	if _, err := io.Copy(tmp, in); err != nil {
-		tmp.Close()
-		return err
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(append(data, '\n'))
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
 	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
+	if closeErr != nil {
+		return closeErr
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), filepath.Join(dstDir, "oauth_creds.json")); err != nil {
-		return err
-	}
-	slog.Debug("synced oauth_creds.json", "dst", dstDir)
-	return nil
+	return os.Rename(file.Name(), path)
 }

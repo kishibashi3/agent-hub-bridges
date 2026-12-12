@@ -1,23 +1,14 @@
-// bridge-gemini2: Go ネイティブ bridge for Gemini CLI (bridges#572 M2)。
-//
-// PR 1 (骨組み): フラグ・設定・席の HOME の準備 (settings.json の生成、認証の同期)・env の組み立て。
-// runner・worker・delivery は後続の PR で入れる (PR 2 以降)。
-//
-// 環境変数:
-//
-//	AGENT_HUB_URL     required  agent-hub MCP endpoint
-//	GITHUB_PAT        required  GitHub PAT (hub 接続の Bearer)
-//	AGENT_HUB_TENANT  optional  tenant (--tenant が優先)
-//	GEMINI_HOME_DIR   optional  席の HOME (省略 = ~/.agent-hub/gemini-home/<stateKey>)
-//	AGENT_HUB_MODEL   optional  model (--model が優先)
+// bridge-gemini2 runs Antigravity CLI turns for agent-hub (#572).
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
-	"log/slog"
+	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/kishibashi3/agent-hub-sdk/go/bridge"
 )
@@ -26,6 +17,7 @@ import (
 var version = "dev"
 
 type config struct {
+	Probe         bool
 	User          string
 	Tenant        string
 	AgentHubURL   string
@@ -44,10 +36,11 @@ func parseConfig(args []string, getenv func(string) string, userHome string) (*c
 		participant = fs.String("participant", "", "agent-hub handle (without @) [required]")
 		tenant      = fs.String("tenant", "", "agent-hub tenant ID (overrides AGENT_HUB_TENANT env)")
 		workdir     = fs.String("workdir", "", "peer workdir (default: cwd)")
-		model       = fs.String("model", "", "gemini model (default: AGENT_HUB_MODEL env or gemini default)")
+		model       = fs.String("model", "", "agy model (default: AGENT_HUB_MODEL or agy default)")
 		logLevel    = fs.String("log-level", "info", "log level: debug|info|warn|error")
-		auth        = fs.String("gemini-auth", "login", "gemini auth: login (Google login, synced from host ~/.gemini) | api-key")
+		auth        = fs.String("gemini-auth", "login", "agy authentication (login in the seat HOME)")
 		apiKeyFile  = fs.String("gemini-api-key-file", "", "absolute path of a 0600 file holding the Gemini API key (required for --gemini-auth=api-key)")
+		probe       = fs.Bool("probe", false, "run a single agy turn with the prompt read from stdin")
 		showVersion = fs.Bool("version", false, "print version and exit")
 	)
 	fs.StringVar(participant, "p", "", "short alias for --participant")
@@ -118,22 +111,9 @@ func parseConfig(args []string, getenv func(string) string, userHome string) (*c
 		home = filepath.Join(filepath.Dir(home), stateKey)
 	}
 	return &config{
-		User: *participant, Tenant: t, AgentHubURL: url, GitHubPAT: pat, Workdir: wd, Model: m,
+		Probe: *probe, User: *participant, Tenant: t, AgentHubURL: url, GitHubPAT: pat, Workdir: wd, Model: m,
 		LogLevel: *logLevel, Auth: mode, APIKey: apiKey, GeminiHomeDir: home,
 	}, nil
-}
-
-// setupHome は席の HOME を整える: settings.json を書き直し、login ならホストの認証を同期する。
-func setupHome(cfg *config, hostHome string) error {
-	if err := writeSettings(cfg); err != nil {
-		return err
-	}
-	if cfg.Auth == authLogin {
-		if err := syncLoginCreds(hostHome, cfg.GeminiHomeDir); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func main() {
@@ -147,11 +127,30 @@ func main() {
 		fmt.Fprintln(os.Stderr, "bridge-gemini2:", err)
 		os.Exit(2)
 	}
-	if err := setupHome(cfg, hostHome); err != nil {
+	if !cfg.Probe {
+		fmt.Fprintln(os.Stderr, "bridge-gemini2: use --probe for a one-turn trial; the pull worker is pending")
+		os.Exit(3)
+	}
+	if cfg.Auth != authLogin {
+		fmt.Fprintln(os.Stderr, "bridge-gemini2: agy probe requires login in the seat HOME")
+		os.Exit(2)
+	}
+	if err := writeSettings(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "bridge-gemini2:", err)
 		os.Exit(1)
 	}
-	slog.Info("gemini home ready", "dir", cfg.GeminiHomeDir, "auth", string(cfg.Auth))
-	fmt.Fprintln(os.Stderr, "bridge-gemini2: runner is not implemented yet (bridges#572 M2 PR 2)")
-	os.Exit(3)
+	const maxPrompt = 1024 * 1024
+	prompt, err := io.ReadAll(io.LimitReader(os.Stdin, maxPrompt+1))
+	if err != nil || len(prompt) == 0 || len(prompt) > maxPrompt {
+		fmt.Fprintln(os.Stderr, "bridge-gemini2: stdin must contain a nonempty prompt of at most 1 MiB")
+		os.Exit(2)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	turn, err := runAgy(ctx, cfg, string(prompt))
+	cancel()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "bridge-gemini2:", err)
+		os.Exit(1)
+	}
+	fmt.Print(turn.Response)
 }

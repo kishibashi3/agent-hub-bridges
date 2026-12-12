@@ -8,6 +8,11 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Added — bridge-gemini2: Antigravity CLI runner (issue #572 M2 PR 2)
+
+- agy 1.5.30 の一回実行用に `--probe` を追加。標準入力で渡した prompt に対する JSONL の終了状態、usage、tool の開始と終了、agent-hub の返信結果を読み取る。
+- 席の HOME の `.gemini/config/mcp_config.json` に `serverUrl` と participant・tenant のヘッダーを設定する。PAT は mode 0600 の設定ファイルに書き、agy の環境変数から外す。席の HOME で Antigravity CLI にログインして使う。
+
 ### Added — bridge-gemini2: 骨組み (issue #572 M2 PR 1)
 
 - 新しい module `bridge-gemini2`。フラグ (`--participant`、`--gemini-auth=login|api-key`、`--gemini-api-key-file`)、席の HOME の準備 (起動のたびに `settings.json` を書き直す。login ならホストの `~/.gemini/oauth_creds.json` を席へコピーする。gemini-cli は rename で更新するので symlink にしない)、subprocess の env の組み立てだけ。runner・worker・delivery は後続の PR。起動しても終了コード 3 で止まり、便は取らない。
