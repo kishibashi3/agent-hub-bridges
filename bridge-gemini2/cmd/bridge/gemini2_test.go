@@ -32,6 +32,14 @@ func TestSettingsJSONHasNoSecrets(t *testing.T) {
 		if got != a.selectedType() {
 			t.Fatalf("selectedType = %v", got)
 		}
+		server := doc["mcpServers"].(map[string]any)[agentHubMCPServer].(map[string]any)
+		headers := server["headers"].(map[string]any)
+		if got := headers["X-Participant-Id"]; got != "${GEMINI_BRIDGE_PARTICIPANT_ID}" {
+			t.Fatalf("X-Participant-Id = %v", got)
+		}
+		if _, ok := headers["X-User-Id"]; ok {
+			t.Fatal("deprecated X-User-Id header is present")
+		}
 		if !strings.Contains(s, "X-Tenant-Id") {
 			t.Fatal("tenant header missing")
 		}
@@ -81,7 +89,7 @@ func TestSyncLoginCredsReplacesSymlinkAndKeepsMode(t *testing.T) {
 }
 
 func TestBuildEnv(t *testing.T) {
-	base := []string{"PATH=/bin", "HOME=/old", "GITHUB_PAT=old", "GEMINI_API_KEY=parent", envTenantID + "=old"}
+	base := []string{"PATH=/bin", "HOME=/old", "GITHUB_PAT=old", "GEMINI_API_KEY=parent", envTenantID + "=old", envParticipantID + "=old"}
 	cfg := testCfg(t, authLogin, "")
 	env := strings.Join(buildEnv(base, cfg), "\n")
 	if strings.Contains(env, "GEMINI_API_KEY") || strings.Contains(env, "HOME=/old") || strings.Contains(env, envTenantID) {
@@ -89,6 +97,9 @@ func TestBuildEnv(t *testing.T) {
 	}
 	if !strings.Contains(env, "GITHUB_PAT=secret-pat") || !strings.Contains(env, "HOME="+cfg.GeminiHomeDir) {
 		t.Fatalf("missing overrides: %s", env)
+	}
+	if !strings.Contains(env, envParticipantID+"="+cfg.User) || strings.Count(env, envParticipantID+"=") != 1 {
+		t.Fatalf("participant override: %s", env)
 	}
 	cfg = testCfg(t, authAPIKey, "t1")
 	env = strings.Join(buildEnv(base, cfg), "\n")

@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	envUserID   = "GEMINI_BRIDGE_USER_ID"
-	envTenantID = "GEMINI_BRIDGE_TENANT_ID"
+	envParticipantID = "GEMINI_BRIDGE_PARTICIPANT_ID"
+	envTenantID      = "GEMINI_BRIDGE_TENANT_ID"
 
 	agentHubMCPServer = "agent-hub"
 )
@@ -23,8 +23,8 @@ const (
 // 実接続は未検証 (M0 の結果)。PR 2 の動作確認で実測して直す。
 func settingsJSON(cfg *config) ([]byte, error) {
 	headers := map[string]string{
-		"Authorization": "Bearer ${GITHUB_PAT}",
-		"X-User-Id":     "${" + envUserID + "}",
+		"Authorization":    "Bearer ${GITHUB_PAT}",
+		"X-Participant-Id": "${" + envParticipantID + "}",
 	}
 	if cfg.Tenant != "" {
 		headers["X-Tenant-Id"] = "${" + envTenantID + "}"

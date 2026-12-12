@@ -7,9 +7,9 @@ import "strings"
 // login のときは、親 env の GEMINI_API_KEY が認証方式を乱さないよう取り除く。
 func buildEnv(base []string, cfg *config) []string {
 	overrides := map[string]string{
-		"HOME":       cfg.GeminiHomeDir,
-		envUserID:    cfg.User,
-		"GITHUB_PAT": cfg.GitHubPAT,
+		"HOME":           cfg.GeminiHomeDir,
+		envParticipantID: cfg.User,
+		"GITHUB_PAT":     cfg.GitHubPAT,
 	}
 	if cfg.Tenant != "" {
 		overrides[envTenantID] = cfg.Tenant
