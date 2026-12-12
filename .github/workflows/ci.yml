@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dir: [bridge-tmux, bridge-codex2]
+        dir: [bridge-tmux, bridge-codex2, bridge-gemini2]
         # bridge-claude2 は goroutine を多用するので -race も回す
         # (issue #276)。go vet は全 dir で回す (issue #297)。
         include:

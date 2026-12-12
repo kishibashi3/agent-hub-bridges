@@ -8,6 +8,12 @@ changes between minor versions are possible until `v1.0.0`.
 
 ## [Unreleased]
 
+### Added — bridge-gemini2: 骨組み (issue #572 M2 PR 1)
+
+- 新しい module `bridge-gemini2`。フラグ (`--participant`、`--gemini-auth=login|api-key`、`--gemini-api-key-file`)、席の HOME の準備 (起動のたびに `settings.json` を書き直す。login ならホストの `~/.gemini/oauth_creds.json` を席へコピーする。gemini-cli は rename で更新するので symlink にしない)、subprocess の env の組み立てだけ。runner・worker・delivery は後続の PR。起動しても終了コード 3 で止まり、便は取らない。
+- `settings.json` に PAT・API key の実値は書かず、header は `${VAR}` の参照にする。shell tool への env は `environmentVariableRedaction` で `GITHUB_PAT`・`GEMINI_API_KEY` を落とす (gemini-cli 0.73.0 のソース読み。実接続は PR 2 で確かめる)。
+- CI の go test 対象に追加。release・deploy の対象には、動くようになる PR 4 で足す。
+
 ### Changed — bridge-claude2: `--delivery` の既定を `pull` にする (issue #562)
 
 - 既定が `push` から `pull` に変わる。bridge は本文を載せず起こすだけで、席が `get_messages` / `get_thread` で引く。従来の挙動は `--delivery push` か `export AGENT_HUB_DELIVERY=push` で戻せる。`pull` ではスレッドの文脈を bridge が引かないので、`AGENT_HUB_CONTEXT_STAGE=thread|root` は効かない。
